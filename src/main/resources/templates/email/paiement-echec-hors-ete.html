@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>Réservation non payée - Estivage Hors-Été</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: #f0f4f8;
+            color: #333;
+        }
+
+        table {
+            border-collapse: collapse;
+        }
+
+        @media (max-width: 600px) {
+            .wrapper-table {
+                width: 100% !important;
+            }
+
+            .body-cell {
+                padding: 20px 14px !important;
+            }
+        }
+    </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f0f4f8;">
+
+<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f0f4f8;">
+    <tr>
+        <td align="center" style="padding:30px 16px;">
+            <table class="wrapper-table" width="660" cellpadding="0" cellspacing="0" border="0"
+                   style="background-color:#ffffff;border-radius:10px;
+                          box-shadow:0 4px 20px rgba(0,0,0,0.1);overflow:hidden;">
+
+                <!-- HEADER -->
+                <tr>
+                    <td align="center" bgcolor="#124665"
+                        style="background-color:#124665;padding:28px 32px;">
+                        <p style="color:#ffffff;font-size:18px;font-weight:700;
+                                  letter-spacing:0.5px;margin:0;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Fondation des Œuvres Sociales du Personnel du MEF
+                        </p>
+                        <p style="color:#b8d4e8;font-size:13px;margin:4px 0 0;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Réservation Hors-Été — Paiement non abouti
+                        </p>
+                    </td>
+                </tr>
+
+                <!-- BODY -->
+                <tr>
+                    <td class="body-cell" style="padding:32px;">
+
+                        <!-- Greeting -->
+                        <p style="font-size:16px;margin-bottom:12px;font-family:'Segoe UI',Arial,sans-serif;">Bonjour
+                            <strong style="color:#1a3a5c;" th:text="${mmeMr}">Monsieur/Madame</strong>
+                            <strong style="color:#1a3a5c;" th:text="${nom}"></strong>,                           </p>
+                        <p style="color:#555;font-size:14px;margin-bottom:24px;line-height:1.6;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Nous n'avons pas pu confirmer le paiement de votre réservation d'estivage hors-été.
+                            En conséquence, votre réservation a été rejetée et l'appartement a été remis
+                            à disposition. Vous trouverez ci-dessous le détail de la réservation concernée.
+
+                        </p>
+
+                        <!-- Bannière échec -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="margin-bottom:24px;">
+                            <tr>
+                                <td bgcolor="#fff1f2"
+                                    style="background-color:#fff1f2;border:1px solid #fecaca;
+                                           border-radius:10px;padding:18px 24px;">
+                                    <p style="font-size:16px;font-weight:700;color:#991b1b;
+                                              margin:0;font-family:'Segoe UI',Arial,sans-serif;">
+                                        Paiement non effectué — Réservation rejetée
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- Détails réservation -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="background-color:#f7f9fc;border-left:4px solid #9ca3af;
+                                      border-radius:6px;margin-bottom:24px;">
+                            <tr>
+                                <td style="padding:18px 20px;">
+                                    <p style="font-size:13px;text-transform:uppercase;letter-spacing:1px;
+                                              color:#374151;margin:0 0 14px;font-weight:700;
+                                              font-family:'Segoe UI',Arial,sans-serif;">
+                                        Détails de la réservation
+                                    </p>
+                                    <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                width="50%">Numéro de dossier
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${numeroDossier}">LE00999
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Centre
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${nomCentre}">—
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Appartement
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${typeAppartement}">—
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Date d'entrée
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${dateEntree}">—
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Date de sortie
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${dateSortie}">—
+                                            </td>
+                                        </tr>
+                                       <!-- <tr>
+                                            <td style="padding:8px 0;font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Montant dû
+                                            </td>
+                                            <td style="padding:8px 0;font-size:14px;font-weight:600;
+                                                       color:#1a3a5c;font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right">
+                                                <span th:text="${#numbers.formatDecimal(montant, 1, 2)}">0.00</span> Dhs
+                                            </td>
+                                        </tr>-->
+                                    </table>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- Message encouragement -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="margin-bottom:28px;">
+                            <tr>
+                                <td style="padding:12px;">
+                                    <p style="color:#555;font-size:14px;line-height:1.6;
+                                              font-family:'Segoe UI',Arial,sans-serif;">
+                                        Si vous souhaitez toujours effectuer ce séjour, vous pouvez soumettre
+                                        une nouvelle réservation depuis votre espace, sous réserve de disponibilité
+                                        de l'appartement pour les dates choisies.                                         Si le problème de paiement persiste, merci de revoir avec votre agence bancaire.
+                                    </p>
+                                </td>
+                            </tr>
+
+                        </table>
+
+                        <!-- Signature -->
+                        <p style="font-size:14px;color:#333;margin-bottom:4px;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Cordialement,<br>
+                            <strong style="color:#1a3a5c;">
+                                Fondation des Œuvres Sociales du Personnel du MEF
+                            </strong>
+                        </p>
+
+                    </td>
+                </tr>
+
+                <!-- FOOTER -->
+                <tr>
+                    <td bgcolor="#f0f4f8"
+                        style="background-color:#f0f4f8;border-top:1px solid #dde3ec;
+                               text-align:center;padding:16px 32px;
+                               font-size:11px;color:#999;
+                               font-family:'Segoe UI',Arial,sans-serif;">
+                        Ce message est généré automatiquement — merci de ne pas y répondre.
+                    </td>
+                </tr>
+
+            </table>
+        </td>
+    </tr>
+</table>
+</body>
+</html>

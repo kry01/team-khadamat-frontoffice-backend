@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>Résultat de sélection - Estivage</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: #f0f4f8;
+            color: #333;
+        }
+
+        table {
+            border-collapse: collapse;
+        }
+
+        .stats-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+        }
+
+        .stats-table th,
+        .stats-table td {
+            border: 1px solid #dde3ec;
+            padding: 10px 12px;
+            text-align: left;
+            font-family: 'Segoe UI', Arial, sans-serif;
+        }
+
+        .stats-table th {
+            background-color: #124665;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .stats-table td {
+            font-size: 13px;
+            color: #333;
+        }
+
+        .stats-table tr:nth-child(even) {
+            background-color: #f7f9fc;
+        }
+
+        .section-title {
+            font-size: 16px;
+            font-weight: 700;
+            color: #1a3a5c;
+            margin: 24px 0 12px 0;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #124665;
+            font-family: 'Segoe UI', Arial, sans-serif;
+        }
+
+        @media (max-width: 600px) {
+            .wrapper-table {
+                width: 100% !important;
+            }
+
+            .body-cell {
+                padding: 20px 14px !important;
+            }
+
+            .stats-table th,
+            .stats-table td {
+                padding: 6px 8px;
+                font-size: 11px;
+            }
+        }
+    </style>
+</head>
+<body style="margin:0;padding:0;background-color:#f0f4f8;">
+
+<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f0f4f8;">
+    <tr>
+        <td align="center" style="padding:30px 16px;">
+            <table class="wrapper-table" width="660" cellpadding="0" cellspacing="0" border="0"
+                   style="background-color:#ffffff;border-radius:10px;
+                          box-shadow:0 4px 20px rgba(0,0,0,0.1);overflow:hidden;">
+
+                <!-- HEADER -->
+                <tr>
+                    <td align="center" bgcolor="#124665"
+                        style="background-color:#124665;padding:28px 32px;">
+                        <p style="color:#ffffff;font-size:18px;font-weight:700;
+                                  letter-spacing:0.5px;margin:0;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Fondation des Œuvres Sociales du Personnel du MEF
+                        </p>
+                        <p style="color:#b8d4e8;font-size:13px;margin:4px 0 0;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Estivage été <span th:text="${annee}">2026</span> — Résultat de sélection
+                        </p>
+                    </td>
+                </tr>
+
+                <!-- BODY -->
+                <tr>
+                    <td class="body-cell" style="padding:32px;">
+
+                        <!-- Greeting -->
+                        <p style="font-size:16px;margin-bottom:12px;font-family:'Segoe UI',Arial,sans-serif;">
+                            Bonjour <strong style="color:#1a3a5c;" th:text="${nom}">Madame/Monsieur</strong>,
+                        </p>
+                        <p style="color:#555;font-size:14px;margin-bottom:24px;line-height:1.6;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Après le traitement automatique de l'ensemble des demandes reçues pour la prestation
+                            estivage été <strong th:text="${annee}">2026</strong>,
+                            nous regrettons de vous informer que votre score ne vous a pas permis
+                            d'être sélectionné, selon les priorités que vous avez choisies.
+                        </p>
+
+                        <!-- Bannière rejet -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="margin-bottom:24px;">
+                            <tr>
+                                <td bgcolor="#fff1f2"
+                                    style="background-color:#fff1f2;border:1px solid #fecaca;
+                                           border-radius:10px;padding:18px 24px;">
+                                    <p style="font-size:16px;font-weight:700;color:#991b1b;
+                                              margin:0;font-family:'Segoe UI',Arial,sans-serif;">
+                                        Dossier non sélectionné
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- Détails dossier -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="background-color:#f7f9fc;border-left:4px solid #9ca3af;
+                                      border-radius:6px;margin-bottom:24px;">
+                            <tr>
+                                <td style="padding:18px 20px;">
+                                    <p style="font-size:13px;text-transform:uppercase;letter-spacing:1px;
+                                              color:#374151;margin:0 0 14px;font-weight:700;
+                                              font-family:'Segoe UI',Arial,sans-serif;">
+                                        Informations du dossier
+                                    </p>
+                                    <table width="100%" cellpadding="0" cellspacing="0" border="0">
+                                        <tr>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                width="50%">Numéro de dossier
+                                            </td>
+                                            <td style="padding:8px 0;border-bottom:1px dashed #dde3ec;
+                                                       font-size:14px;font-weight:600;color:#222;
+                                                       font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${numeroDossier}">LE00999
+                                            </td>
+                                        </tr>
+                                        <tr>
+                                            <td style="padding:8px 0;font-size:14px;color:#666;
+                                                       font-family:'Segoe UI',Arial,sans-serif;">
+                                                Score obtenu
+                                            </td>
+                                            <td style="padding:8px 0;font-size:14px;font-weight:600;
+                                                       color:#1a3a5c;font-family:'Segoe UI',Arial,sans-serif;"
+                                                align="right"
+                                                th:text="${score}">50.75
+                                            </td>
+                                        </tr>
+                                    </table>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- TABLEAU DES STATISTIQUES D'AFFECTATION -->
+                        <!-- Affiché uniquement si actifRetraite = 'act' -->
+                        <div th:if="${actifRetraite == 'act'}">
+                            <p class="section-title"> Résultat du scoring minimum et maximum des prestations Estivage
+                                Été 2026 - Actifs</p>
+                            <table class="stats-table">
+                                <thead>
+                                <tr>
+                                    <th>Centre / Location / Remboursement / Allocation</th>
+                                    <th>Score maximum</th>
+                                    <th>Score minimum</th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <tr>
+                                    <td>Allocation estivage été (2500 Dhs)</td>
+                                    <td>416.60</td>
+                                    <td>325.79</td>
+                                </tr>
+                                <tr>
+                                    <td>Remboursement avec facture (3500 Dhs)</td>
+                                    <td>431.52</td>
+                                    <td>267.86 </td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Al Arz</td>
+                                    <td>362.32</td>
+                                    <td>250.99</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Mouna</td>
+                                    <td>419.02</td>
+                                    <td>323.99</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Ryad</td>
+                                    <td>358.19</td>
+                                    <td>185.37</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Hacienda</td>
+                                    <td>418.15</td>
+                                    <td>291.08</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage La Perle de Sidi Rahal</td>
+                                    <td>389.86</td>
+                                    <td>251.16</td>
+                                </tr>
+                                <tr>
+                                    <td>Escale Appart-hotel</td>
+                                    <td>400.97</td>
+                                    <td>290.69</td>
+                                </tr>
+                                <tr>
+                                    <td>Marina beach</td>
+                                    <td>391.75</td>
+                                    <td>308.77</td>
+                                </tr>
+                                <tr>
+                                    <td>Maha beach resort</td>
+                                    <td>328.67</td>
+                                    <td>252.62</td>
+                                </tr>
+                                <tr>
+                                    <td>marina 1</td>
+                                    <td>377.71</td>
+                                    <td>315.82</td>
+                                </tr>
+                                <tr>
+                                    <td>marina 2</td>
+                                    <td>367.66</td>
+                                    <td>328.17</td>
+                                </tr>
+                                <tr>
+                                    <td>Appart-hotel Souani Hoceima Bay</td>
+                                    <td>407.60</td>
+                                    <td>286.14</td>
+                                </tr>
+                                <tr>
+                                    <td>Escale residence oceanica</td>
+                                    <td>378.52</td>
+                                    <td>257.64</td>
+                                </tr>
+
+
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- TABLEAU DES STATISTIQUES D'AFFECTATION -->
+                        <!-- Affiché uniquement si actifRetraite = 'ret' -->
+                        <div th:if="${actifRetraite == 'ret'}">
+                            <p class="section-title"> Résultat du scoring minimum et maximum des prestations Estivage
+                                Été 2026 - Retraités</p>
+                            <table class="stats-table">
+                                <thead>
+                                <tr>
+                                    <th>Centre / Location / Remboursement / Allocation</th>
+                                    <th>Score maximum</th>
+                                    <th>Score minimum</th>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <tr>
+                                    <td>Allocation estivage été (2500 Dhs)</td>
+                                    <td>533.16</td>
+                                    <td>450.16</td>
+                                </tr>
+                                <tr>
+                                    <td>Remboursement avec facture (3500 Dhs)</td>
+                                    <td>479.17</td>
+                                    <td>19.42</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Al Arz</td>
+                                    <td>464.17</td>
+                                    <td>54.74</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Mouna</td>
+                                    <td>478.16</td>
+                                    <td>445.98</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Ryad</td>
+                                    <td>74.04</td>
+                                    <td>31.02</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage Hacienda</td>
+                                    <td>461.17</td>
+                                    <td>147.37</td>
+                                </tr>
+                                <tr>
+                                    <td>Centre estivage La Perle de Sidi Rahal</td>
+                                    <td>456.78</td>
+                                    <td>14.57</td>
+                                </tr>
+                                <tr>
+                                    <td>Escale Appart-hotel</td>
+                                    <td>479.16</td>
+                                    <td>27.56</td>
+                                </tr>
+                                <tr>
+                                    <td>Marina beach</td>
+                                    <td>447.11</td>
+                                    <td>137.38</td>
+                                </tr>
+                                <tr>
+                                    <td>Maha beach resort</td>
+                                    <td>449.80</td>
+                                    <td>47.58</td>
+                                </tr>
+                                <tr>
+                                    <td>marina 1</td>
+                                    <td>454.10</td>
+                                    <td>93.91</td>
+                                </tr>
+                                <tr>
+                                    <td>marina 2</td>
+                                    <td>127.49</td>
+                                    <td>127.49</td>
+                                </tr>
+                                <tr>
+                                    <td>Appart-hotel Souani Hoceima Bay</td>
+                                    <td>198.41</td>
+                                    <td>49.97</td>
+                                </tr>
+                                <tr>
+                                    <td>Escale residence oceanica</td>
+                                    <td>119.11</td>
+                                    <td>29.01</td>
+                                </tr>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <!-- Message encouragement -->
+                        <table width="100%" cellpadding="0" cellspacing="0" border="0"
+                               style="margin-bottom:28px;margin-top:20px;">
+                            <tr>
+                                <td style="padding:12px;">
+                                    <p style="color:#555;font-size:14px;line-height:1.6;
+                                              font-family:'Segoe UI',Arial,sans-serif;">
+                                        Nous vous remercions de l'intérêt que vous portez aux services de la Fondation
+                                        et nous vous souhaitons plus de chances dans les prestations à venir.
+                                    </p>
+                                </td>
+                            </tr>
+                        </table>
+
+                        <!-- Signature -->
+                        <p style="font-size:14px;color:#333;margin-bottom:4px;
+                                  font-family:'Segoe UI',Arial,sans-serif;">
+                            Cordialement,<br>
+                            <strong style="color:#1a3a5c;">
+                                Fondation des Œuvres Sociales du Personnel du MEF
+                            </strong>
+                        </p>
+
+                    </td>
+                </tr>
+
+                <!-- FOOTER -->
+                <tr>
+                    <td bgcolor="#f0f4f8"
+                        style="background-color:#f0f4f8;border-top:1px solid #dde3ec;
+                               text-align:center;padding:16px 32px;
+                               font-size:11px;color:#999;
+                               font-family:'Segoe UI',Arial,sans-serif;">
+                        Ce message est généré automatiquement — merci de ne pas y répondre.
+                    </td>
+                </tr>
+
+            </table>
+    </tr>
+    </tr>
+</table>
+</body>
+</html>

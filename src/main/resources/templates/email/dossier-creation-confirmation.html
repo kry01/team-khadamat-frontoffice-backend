@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Confirmation de création de dossier</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Arial, sans-serif;
+            background-color: #f0f4f8;
+            color: #333;
+            -webkit-text-size-adjust: 100%;
+        }
+
+        .wrapper {
+            max-width: 700px;
+            margin: 30px auto;
+            background: #ffffff;
+            border-radius: 10px;
+            overflow: hidden;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.1);
+        }
+
+        /* ── Header ── */
+        .header {
+            background: linear-gradient(135deg, #124665 0%, #009bb4 100%);
+            padding: 28px 32px;
+            text-align: center;
+        }
+
+        .header img {
+            height: 50px;
+            margin-bottom: 10px;
+        }
+
+        .header h1 {
+            color: #ffffff;
+            font-size: 18px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+        }
+
+        .header p {
+            color: #b8d4e8;
+            font-size: 13px;
+            margin-top: 4px;
+        }
+
+        /* ── Body ── */
+        .body {
+            padding: 32px;
+        }
+
+        .greeting {
+            font-size: 16px;
+            margin-bottom: 12px;
+        }
+
+        .greeting strong {
+            color: #1a3a5c;
+        }
+
+        .intro {
+            color: #555;
+            font-size: 14px;
+            margin-bottom: 24px;
+            line-height: 1.6;
+        }
+
+        /* ── Info Card ── */
+        .info-card {
+            background: #f7f9fc;
+            border-left: 4px solid #1a3a5c;
+            border-radius: 6px;
+            padding: 18px 20px;
+            margin-bottom: 28px;
+        }
+
+        .info-card h3 {
+            font-size: 13px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #1a3a5c;
+            margin-bottom: 14px;
+        }
+
+        .info-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 4px;
+            padding: 8px 0;
+            border-bottom: 1px dashed #dde3ec;
+            font-size: 14px;
+        }
+
+        .info-row:last-child {
+            border-bottom: none;
+        }
+
+        .info-label {
+            color: #666;
+            margin: 4px;
+        }
+
+        .info-value {
+            font-weight: 600;
+            color: #222;
+            margin: 4px;
+        }
+
+        /* ── Status Badge ── */
+        .status-badge {
+            display: inline-block;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            text-transform: uppercase;
+            background-color: #d1fae5;
+            color: #065f46;
+        }
+
+        /* ── Section Title ── */
+        .section-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #1a3a5c;
+            margin-bottom: 14px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #e2e8f0;
+        }
+
+        /* ── Choices Table — desktop ── */
+        .choices-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+            margin-bottom: 28px;
+            border-radius: 8px;
+            overflow: hidden;
+            box-shadow: 0 1px 6px rgba(0, 0, 0, 0.07);
+        }
+
+        .choices-table thead tr {
+            background: #009bb4;
+            color: #ffffff;
+            text-align: left;
+        }
+
+        .choices-table thead th {
+            padding: 12px 14px;
+            font-weight: 600;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .choices-table tbody tr {
+            border-bottom: 1px solid #e8edf3;
+        }
+
+        .choices-table tbody tr:nth-child(even) {
+            background-color: #f7f9fc;
+        }
+
+        .choices-table tbody tr:last-child {
+            border-bottom: none;
+        }
+
+        .choices-table tbody td {
+            padding: 12px 14px;
+            vertical-align: middle;
+            color: #444;
+        }
+
+        /* ── Badges ── */
+        .badge {
+            display: inline-block;
+            padding: 3px 10px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.4px;
+        }
+
+        .badge-priorite {
+            background-color: #009bb4;
+            color: #ffffff;
+            min-width: 28px;
+            text-align: center;
+        }
+
+        .badge-centre {
+            background-color: #dbeafe;
+            color: #1e40af;
+        }
+
+        .badge-location {
+            background-color: #fef9c3;
+            color: #854d0e;
+        }
+
+        .badge-remboursement {
+            background-color: #dcfce7;
+            color: #166534;
+        }
+
+        .badge-attribue {
+            background-color: #bbf7d0;
+            color: #14532d;
+        }
+
+        .badge-en-attente {
+            background-color: #e0e7ff;
+            color: #3730a3;
+        }
+
+        .montant {
+            font-weight: 700;
+            color: #2c6e49;
+        }
+
+        /* ── Empty State ── */
+        .empty-state {
+            text-align: center;
+            padding: 30px;
+            background: #f7f9fc;
+            border-radius: 8px;
+            color: #888;
+            font-size: 14px;
+            margin-bottom: 28px;
+        }
+
+        .empty-state span {
+            font-size: 28px;
+            display: block;
+            margin-bottom: 8px;
+        }
+
+        /* ── Contact / Signature ── */
+        .contact-box {
+            background: #eef2f7;
+            border-radius: 6px;
+            padding: 14px 18px;
+            font-size: 13px;
+            color: #555;
+            margin-bottom: 24px;
+            line-height: 1.6;
+        }
+
+        .contact-box a {
+            color: #1a3a5c;
+            font-weight: 600;
+            text-decoration: none;
+        }
+
+        .signature {
+            font-size: 14px;
+            color: #333;
+            margin-bottom: 8px;
+        }
+
+        .signature strong {
+            color: #1a3a5c;
+        }
+
+        /* ── Footer ── */
+        .footer {
+            background: #f0f4f8;
+            border-top: 1px solid #dde3ec;
+            text-align: center;
+            padding: 16px 32px;
+            font-size: 11px;
+            color: #999;
+        }
+
+        /* ════════════════════════════════
+           MOBILE  (≤ 600 px)
+        ════════════════════════════════ */
+        @media (max-width: 600px) {
+
+            /* Wrapper : pas de marges latérales, coins droits */
+            .wrapper {
+                margin: 0;
+                border-radius: 0;
+                box-shadow: none;
+            }
+
+            /* Header */
+            .header {
+                padding: 20px 16px;
+            }
+
+            .header h1 {
+                font-size: 15px;
+            }
+
+            .header p {
+                font-size: 12px;
+            }
+
+            /* Body : padding réduit */
+            .body {
+                padding: 20px 16px;
+            }
+
+            .greeting {
+                font-size: 15px;
+            }
+
+            .intro {
+                font-size: 13px;
+            }
+
+            /* Info-card */
+            .info-card {
+                padding: 14px 12px;
+            }
+
+            .info-row {
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 2px;
+            }
+
+            .info-label {
+                font-size: 12px;
+                margin: 0;
+            }
+
+            .info-value {
+                font-size: 13px;
+                margin: 0;
+            }
+
+            /* ── Tableau → cartes empilées ── */
+            .choices-table,
+            .choices-table thead,
+            .choices-table tbody,
+            .choices-table th,
+            .choices-table td,
+            .choices-table tr {
+                display: block;
+            }
+
+            /* Cacher l'en-tête du tableau */
+            .choices-table thead {
+                display: none;
+            }
+
+            /* Chaque ligne devient une carte */
+            .choices-table tbody tr {
+                background: #ffffff;
+                border: 1px solid #e2e8f0;
+                border-radius: 8px;
+                margin-bottom: 12px;
+                padding: 12px;
+                box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+            }
+
+            .choices-table tbody tr:nth-child(even) {
+                background: #ffffff;
+            }
+
+            /* Chaque cellule : label + valeur en ligne */
+            .choices-table tbody td {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                padding: 6px 0;
+                border-bottom: 1px dashed #edf0f5;
+                font-size: 13px;
+            }
+
+            .choices-table tbody td:last-child {
+                border-bottom: none;
+            }
+
+            /* Pseudo-labels via data-label */
+            .choices-table tbody td::before {
+                content: attr(data-label);
+                font-size: 11px;
+                font-weight: 700;
+                text-transform: uppercase;
+                letter-spacing: 0.5px;
+                color: #009bb4;
+                flex-shrink: 0;
+                margin-right: 8px;
+            }
+
+            /* Footer */
+            .footer {
+                padding: 14px 16px;
+                font-size: 10px;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="wrapper">
+
+    <!-- ══ HEADER ══ -->
+    <div class="header">
+        <h1>Fondation des Œuvres Sociales du Personnel du MEF</h1>
+        <p>Confirmation de création de dossier d'estivage </p>
+    </div>
+
+    <!-- ══ BODY ══ -->
+    <div class="body">
+
+        <p class="greeting">Bonjour <strong th:text="${nom}">Monsieur/Madame</strong>,</p>
+        <p class="intro">
+            Nous vous confirmons la création de votre dossier d’estivage été 2026. Vous trouverez ci-dessous le récapitulatif de votre demande ainsi que les choix sélectionnés avec leur ordre de priorité.
+        </p>
+
+        <!-- ── Récapitulatif du dossier ── -->
+        <div class="info-card">
+            <h3>Récapitulatif du dossier</h3>
+
+            <div class="info-row">
+                <span class="info-label">Numéro de dossier</span>
+                <span class="info-value" th:text="${numeroDossier}">—</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Date de création</span>
+                <span class="info-value"
+                      th:text="${#dates.format(dateCreation, 'dd/MM/yyyy à HH:mm')}">—</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Score</span>
+                <span class="info-value" th:text="${score}">—</span>
+            </div>
+            <div class="info-row">
+                <span class="info-label">Statut</span>
+                <span class="status-badge">Envoyé</span>
+            </div>
+
+        </div>
+
+        <!-- ── Tableau des choix ── -->
+        <div th:if="${choixList != null and !choixList.isEmpty()}">
+            <p class="section-title">Liste de vos choix avec leur ordre de priorité</p>
+            <table class="choices-table">
+                <thead>
+                <tr>
+                    <th style="width:60px; text-align:center;">Priorité</th>
+                    <th>Type</th>
+                    <th>Choix</th>
+                    <th>Ville</th>
+                    <th>Montant</th>
+                    <th th:if="${afficherStatut}">Statut</th>
+                </tr>
+                </thead>
+                <tbody>
+                <tr th:each="choix : ${choixList}">
+
+                    <!-- Priorité -->
+                    <td data-label="Priorité" style="text-align:center;">
+                        <span class="badge badge-priorite" th:text="${choix.numeroPriorite}">1</span>
+                    </td>
+
+                    <!-- Type -->
+                    <td data-label="Type">
+                        <span th:if="${choix.centre != null and choix.centre.typeLogement == 'Centre estivage'}"
+                              class="badge badge-centre">Centre</span>
+                        <span th:if="${choix.centre != null and choix.centre.typeLogement == 'Location'}"
+                              class="badge badge-location">Location</span>
+                        <span th:if="${choix.centre == null and choix.facture != null}"
+                              class="badge badge-remboursement">Remboursement</span>
+                        <span th:if="${choix.centre == null and choix.facture == null}">—</span>
+                    </td>
+
+                    <!-- Centre / Prestation -->
+                    <td data-label="Prestation">
+                        <span th:if="${choix.centre != null}" th:text="${choix.centre.nom}">—</span>
+                        <span th:if="${choix.centre == null and choix.facture != null}"
+                              th:text="${choix.facture.typeFacture}">—</span>
+                        <span th:if="${choix.centre == null and choix.facture == null}">—</span>
+                    </td>
+
+                    <!-- Ville -->
+                    <td data-label="Ville"
+                        th:text="${choix.centre != null and choix.centre.ville != null} ? ${choix.centre.ville} : '—'">—
+                    </td>
+
+                    <!-- Montant -->
+                    <td data-label="Montant">
+                        <span th:if="${choix.facture != null and choix.facture.montant != null}"
+                              class="montant"
+                              th:text="${choix.facture.montant} + ' Dhs'">—</span>
+                        <span th:unless="${choix.facture != null and choix.facture.montant != null}">—</span>
+                    </td>
+
+                    <!-- Statut choix -->
+                    <td data-label="Statut" th:if="${afficherStatut}">
+                        <span th:if="${choix.statut == 'ATTRIBUE'}" class="badge badge-attribue">Attribué</span>
+                        <span th:unless="${choix.statut == 'ATTRIBUE'}" class="badge badge-en-attente">En attente</span>
+                    </td>
+                </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <!-- ── État vide ── -->
+        <div th:unless="${choixList != null and !choixList.isEmpty()}" class="empty-state">
+            <span></span>
+            Aucun choix de prestation n'a été enregistré pour ce dossier.
+        </div>
+
+        <!-- ── Signature ── -->
+        <p class="signature">Cordialement,<br>
+            <strong>Fondation des Œuvres Sociales du Personnel du MEF</strong>
+        </p>
+    </div>
+
+    <!-- ══ FOOTER ══ -->
+    <div class="footer">
+        Ce message est généré automatiquement — merci de ne pas y répondre.
+    </div>
+
+</div>
+</body>
+</html>
