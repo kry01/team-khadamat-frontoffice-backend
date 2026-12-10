@@ -115,9 +115,9 @@ public class DossierEstivageHorsEteServiceImpl implements DossierEstivageHorsEte
         dossierEstivageHorsEte.setEstivagePrestation(prestation);
         dossierEstivageHorsEte.setDirection(adherent.getDirection());
         dossierEstivageHorsEte.setPosition(adherent.getPosition().getPos());
-        dossierEstivageHorsEte.setEchelle(adherent.getEchelle());
-        dossierEstivageHorsEte.setEchelon(adherent.getEchelon());
-        dossierEstivageHorsEte.setRegion(adherent.getRegion());
+        dossierEstivageHorsEte.setEchelle(Integer.valueOf(adherent.getEchelle()));
+        dossierEstivageHorsEte.setEchelon(Integer.valueOf(adherent.getEchelon()));
+        //dossierEstivageHorsEte.setRegion(adherent.getRegion());
         // Sauvegarde
         DossierEstivageHorsEte savedDossier = repository.save(dossierEstivageHorsEte);
         // Créer l'historique
