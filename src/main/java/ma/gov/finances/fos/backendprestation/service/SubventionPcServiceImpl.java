@@ -245,10 +245,10 @@ public class SubventionPcServiceImpl implements SubventionPcService {
         demande.setDateRecrutement(adherent.getDate_entree());
         demande.setSituationFamille(adherent.getSituation_famille());
         demande.setGenre(adherent.getGenre());
-        demande.setEchelle(adherent.getEchelle());
+        demande.setEchelle(Integer.valueOf(adherent.getEchelle()));
         demande.setDirection(adherent.getDirection());
-        demande.setLieuTravail(adherent.getLieu_travail());
-        demande.setRegion(adherent.getRegion());
+        demande.setLieuTravail(adherent.getCode_lt());
+        //demande.setRegion(adherent.getRegion());
         demande.setRib(adherent.getRib());
 
         demande.setEmail(valeurOu(coordonnees != null ? coordonnees.getEmail() : null, adherent.getEmail()));
