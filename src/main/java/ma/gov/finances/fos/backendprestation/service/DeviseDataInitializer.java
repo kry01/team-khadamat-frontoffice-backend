@@ -1,4 +1,4 @@
-package ma.gov.finances.fos.backendprestation.config;
+package ma.gov.finances.fos.backendprestation.service;
 
 import ma.gov.finances.fos.backendprestation.model.Devise;
 import ma.gov.finances.fos.backendprestation.repository.DeviseRepository;
