@@ -40,7 +40,6 @@ public class PretFrontofficeService {
     private String uploadDir;
 
     private final PretEligibilityService eligibilityService;
-    private final PretTypePrestationRepository typeRepo;
     private final PretPrestationRepository prestationRepo;
     private final PretPrestationVersionRepository versionRepo;
     private final PretPlageMontantRepository rangeRepo;
@@ -65,7 +64,6 @@ public class PretFrontofficeService {
 
     public PretFrontofficeService(
             PretEligibilityService eligibilityService,
-            PretTypePrestationRepository typeRepo,
             PretPrestationRepository prestationRepo,
             PretPrestationVersionRepository versionRepo,
             PretPlageMontantRepository rangeRepo,
@@ -89,7 +87,6 @@ public class PretFrontofficeService {
             ObjectMapper mapper
     ) {
         this.eligibilityService = eligibilityService;
-        this.typeRepo = typeRepo;
         this.prestationRepo = prestationRepo;
         this.versionRepo = versionRepo;
         this.rangeRepo = rangeRepo;
@@ -121,8 +118,6 @@ public class PretFrontofficeService {
     public List<CatalogPrestationDto> getCatalog(Integer matricule) {
         MemberContext member = eligibilityService.loadMemberContext(matricule);
         List<PretPrestation> activePrestations = prestationRepo.findByActiveTrueOrderByDisplayOrderAscIdAsc();
-        Map<Long, PretTypePrestation> typesMap = typeRepo.findAll().stream()
-                .collect(Collectors.toMap(PretTypePrestation::getId, t -> t));
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
 
         List<CatalogPrestationDto> result = new ArrayList<>();
@@ -132,7 +127,7 @@ public class PretFrontofficeService {
             if (published.isEmpty()) continue;
 
             PretPrestationVersion version = published.get(0);
-            result.add(buildCatalogPrestationDto(p, version, typesMap.get(p.getTypeId()), member, allMemberRequests));
+            result.add(buildCatalogPrestationDto(p, version, member, allMemberRequests));
         }
         return result;
     }
@@ -148,9 +143,8 @@ public class PretFrontofficeService {
                 .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_INACTIVE",
                         "Cette prestation n’est actuellement pas active."));
 
-        PretTypePrestation type = typeRepo.findById(prestation.getTypeId()).orElse(null);
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
-        CatalogPrestationDto summary = buildCatalogPrestationDto(prestation, version, type, member, allMemberRequests);
+        CatalogPrestationDto summary = buildCatalogPrestationDto(prestation, version, member, allMemberRequests);
 
         String benefitKind = summary.resolvedFormula() != null
                 ? summary.resolvedFormula().benefitKind()
@@ -702,7 +696,6 @@ public class PretFrontofficeService {
     private CatalogPrestationDto buildCatalogPrestationDto(
             PretPrestation p,
             PretPrestationVersion version,
-            PretTypePrestation type,
             MemberContext member,
             List<PretDemande> allMemberRequests
     ) {
@@ -744,8 +737,8 @@ public class PretFrontofficeService {
                 p.getId(),
                 version.getId(),
                 p.getCode(),
-                type != null ? type.getCode() : null,
-                type != null ? type.getLabel() : null,
+                null,
+                p.getTemplateLabel(),
                 p.getLabel(),
                 p.getLabelAr(),
                 p.getTagline(),
