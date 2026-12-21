@@ -30,13 +30,16 @@ public class PretEligibilityService {
 
     private final AdherentRepository adherentRepository;
     private final SituationAdherentRepository situationRepository;
+    private final PretQuotiteService quotiteService;
 
     public PretEligibilityService(
             AdherentRepository adherentRepository,
-            SituationAdherentRepository situationRepository
+            SituationAdherentRepository situationRepository,
+            PretQuotiteService quotiteService
     ) {
         this.adherentRepository = adherentRepository;
         this.situationRepository = situationRepository;
+        this.quotiteService = quotiteService;
     }
 
     public record MemberContext(
@@ -472,8 +475,26 @@ public class PretEligibilityService {
                     default -> new RuleCheck(true, "OK (" + ref + ")");
                 };
             }
-            case "QUOTITE_MIN_REMAINING", "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE" ->
-                // Verified at simulation / step / submission level or external payroll feed
+            case "QUOTITE_MIN_REMAINING" -> {
+                PretQuotiteService.QuotiteSnapshot qcSnap = quotiteService.computeQuotite(a, member.population());
+                if (!qcSnap.eligiblePrecomptePrime()) {
+                    yield new RuleCheck(true, "Non soumis au précompte sur prime");
+                }
+                if (!qcSnap.baremeFound()) {
+                    yield new RuleCheck(false,
+                            "Barème de prime non configuré pour Échelle " + qcSnap.echelleNormalized()
+                                    + " / Échelon " + qcSnap.echelonNormalized());
+                }
+                double threshold = parseDoubleOr(ref, 1500.0);
+                double qcVal = qcSnap.quotiteCessible().doubleValue();
+                // Contrôle 3.1 : QC > seuil paramétré (strictement supérieur)
+                boolean ok = qcVal > threshold + 0.0001;
+                String examined = String.format(Locale.US, "QC = %.2f DH (Prime %.2f − En cours %.2f) ; seuil > %.2f DH",
+                        qcVal, qcSnap.montantPrime().doubleValue(), qcSnap.totalEcheancesEnCours().doubleValue(), threshold);
+                yield new RuleCheck(ok, examined);
+            }
+            case "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE" ->
+                // Verified at step / submission level
                     new RuleCheck(true, "Contrôlé lors de la demande");
             default -> new RuleCheck(true, "OK");
         };

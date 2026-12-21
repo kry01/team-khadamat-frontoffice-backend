@@ -236,7 +236,14 @@ public final class PretFrontofficeDtos {
             BigDecimal netDisbursed,
             LocalDate firstDueDate,
             LocalDate lastDueDate,
-            List<AmortizationLineDto> schedule
+            List<AmortizationLineDto> schedule,
+            boolean qcApplicable,
+            BigDecimal currentQc,
+            BigDecimal qcAfterInstalment,
+            BigDecimal qcThreshold,
+            boolean qcCompliant,
+            String qcMessage,
+            Integer maxInstalmentsByRetirement
     ) {}
 
     // ===== FILE UPLOAD =====

@@ -40,6 +40,7 @@ public class PretFrontofficeService {
     private String uploadDir;
 
     private final PretEligibilityService eligibilityService;
+    private final PretQuotiteService quotiteService;
     private final PretPrestationRepository prestationRepo;
     private final PretPrestationVersionRepository versionRepo;
     private final PretPlageMontantRepository rangeRepo;
@@ -64,6 +65,7 @@ public class PretFrontofficeService {
 
     public PretFrontofficeService(
             PretEligibilityService eligibilityService,
+            PretQuotiteService quotiteService,
             PretPrestationRepository prestationRepo,
             PretPrestationVersionRepository versionRepo,
             PretPlageMontantRepository rangeRepo,
@@ -87,6 +89,7 @@ public class PretFrontofficeService {
             ObjectMapper mapper
     ) {
         this.eligibilityService = eligibilityService;
+        this.quotiteService = quotiteService;
         this.prestationRepo = prestationRepo;
         this.versionRepo = versionRepo;
         this.rangeRepo = rangeRepo;
@@ -150,15 +153,27 @@ public class PretFrontofficeService {
                 ? summary.resolvedFormula().benefitKind()
                 : defaultUpper(version.getNature(), "PRET");
 
+        LocalDate today = LocalDate.now(CASABLANCA);
+        LocalDate firstPrimeDue = PretQuotiteService.computeFirstPrimeDueDate(today, version);
+        Integer maxPrimeByRetirement = "ACTIVE".equals(member.population())
+                ? PretQuotiteService.computeMaxPrimeInstalmentsBeforeRetirement(firstPrimeDue, member.adherent().getDate_retraite())
+                : null;
+
         List<RepaymentOptionDto> repayments = "DON".equals(benefitKind)
                 ? List.of()
                 : repaymentRepo.findByVersionIdOrderByIdAsc(versionId).stream()
                 .filter(o -> eligibilityService.matchesApplicability(o.getBeneficiaryType(), member.population(), benefitKind))
-                .map(o -> new RepaymentOptionDto(
-                        o.getId(), o.getBeneficiaryType(), o.getMode(),
-                        o.getMinInstalments(), o.getMaxInstalments(), o.getFrequency(),
-                        o.getMinGrade(), o.getMaxGrade(), o.getAmountCap()
-                )).toList();
+                .map(o -> {
+                    int effMax = o.getMaxInstalments() != null ? o.getMaxInstalments() : 18;
+                    if ("PRIME".equalsIgnoreCase(o.getMode()) && maxPrimeByRetirement != null) {
+                        effMax = Math.min(effMax, maxPrimeByRetirement);
+                    }
+                    return new RepaymentOptionDto(
+                            o.getId(), o.getBeneficiaryType(), o.getMode(),
+                            o.getMinInstalments(), effMax, o.getFrequency(),
+                            o.getMinGrade(), o.getMaxGrade(), o.getAmountCap()
+                    );
+                }).toList();
 
         List<ChargeDto> charges = chargeRepo.findByVersionIdOrderByIdAsc(versionId).stream()
                 .filter(c -> eligibilityService.matchesApplicability(c.getBeneficiaryType(), member.population(), benefitKind))
@@ -312,6 +327,10 @@ public class PretFrontofficeService {
         AmortizationPreviewResponse calc = calculateAmortization(
                 version, formula, member, grantedAmount, req.instalments(), req.repaymentMode()
         );
+        if (calc.qcApplicable() && !calc.qcCompliant()) {
+            throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "QUOTITE_INSUFFICIENT",
+                    calc.qcMessage() != null ? calc.qcMessage() : "Quotité cessible insuffisante après prélèvement de l’échéance.");
+        }
 
         Integer durationYears = null;
         if ("PRET".equals(benefitKind) && calc.instalments() != null && calc.instalments() > 0) {
@@ -844,7 +863,8 @@ public class PretFrontofficeService {
             return new AmortizationPreviewResponse(
                     "DON", grantedAmount, 0, "NONE", "NONE", BigDecimal.ZERO,
                     BigDecimal.ZERO, processingFee, insuranceAmount, totalCharges, netDisbursed,
-                    null, null, List.of()
+                    null, null, List.of(),
+                    false, null, null, null, true, null, null
             );
         }
 
@@ -861,12 +881,33 @@ public class PretFrontofficeService {
         String mode = opt != null ? opt.getMode() : ("RETIRED".equals(member.population()) ? "PENSION" : "PRIME");
         String frequency = opt != null ? opt.getFrequency() : ("RETIRED".equals(member.population()) ? "MONTHLY" : "BIMONTHLY");
         int minInst = opt != null ? Math.max(1, opt.getMinInstalments()) : 1;
-        int maxInst = opt != null ? Math.max(minInst, opt.getMaxInstalments()) : ("MONTHLY".equalsIgnoreCase(frequency) ? 36 : 18);
+        int configuredMaxInst = opt != null ? Math.max(minInst, opt.getMaxInstalments()) : ("MONTHLY".equalsIgnoreCase(frequency) ? 36 : 18);
 
-        int inst = requestedInstalments != null ? requestedInstalments : maxInst;
-        if (inst < minInst || inst > maxInst) {
+        LocalDate today = LocalDate.now(CASABLANCA);
+        boolean isPrimeBimonthly = "PRIME".equalsIgnoreCase(mode) || "BIMONTHLY".equalsIgnoreCase(frequency);
+        LocalDate firstDueDate = isPrimeBimonthly
+                ? PretQuotiteService.computeFirstPrimeDueDate(today, version)
+                : nextMonthlyDueDate(today);
+
+        // RG_BiMen_05 & RG_BiMen_06 : plafonner les échéances sur prime avant date_retraite (hors dernière prime)
+        Integer maxByRetirement = ("PRIME".equalsIgnoreCase(mode) && "ACTIVE".equals(member.population()))
+                ? PretQuotiteService.computeMaxPrimeInstalmentsBeforeRetirement(firstDueDate, member.adherent().getDate_retraite())
+                : null;
+        int effectiveMaxInst = maxByRetirement != null ? Math.min(configuredMaxInst, maxByRetirement) : configuredMaxInst;
+
+        if (effectiveMaxInst < minInst) {
+            throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "RETIREMENT_DATE_EXCEEDED",
+                    "Votre date de retraite (" + member.adherent().getDate_retraite()
+                            + ") ne permet pas d’atteindre le nombre minimal d’échéances (" + minInst
+                            + ") avant la fin d’activité (maximum autorisé hors dernière prime : " + effectiveMaxInst + ").");
+        }
+
+        int inst = requestedInstalments != null ? requestedInstalments : effectiveMaxInst;
+        if (inst < minInst || inst > effectiveMaxInst) {
             throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "INVALID_INSTALMENTS",
-                    "Le nombre d’échéances doit être compris entre " + minInst + " et " + maxInst + ".");
+                    "Le nombre d’échéances doit être compris entre " + minInst + " et " + effectiveMaxInst
+                            + (maxByRetirement != null && maxByRetirement < configuredMaxInst
+                            ? " (plafonné par votre date de retraite, hors dernière prime)" : "") + ".");
         }
 
         BigDecimal annualRate = version.getAnnualRate() != null ? version.getAnnualRate() : BigDecimal.ZERO;
@@ -884,7 +925,7 @@ public class PretFrontofficeService {
 
         List<AmortizationLineDto> schedule = new ArrayList<>();
         BigDecimal balance = grantedAmount;
-        LocalDate dueDate = nextDueDate(LocalDate.now(CASABLANCA), frequency);
+        LocalDate dueDate = firstDueDate;
         for (int i = 1; i <= inst; i++) {
             BigDecimal interest = periodRate == 0.0
                     ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -900,26 +941,69 @@ public class PretFrontofficeService {
             }
             balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
             schedule.add(new AmortizationLineDto(i, dueDate, lineAmt, principal, interest, balance));
-            dueDate = "MONTHLY".equalsIgnoreCase(frequency) ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            LocalDate next = "MONTHLY".equalsIgnoreCase(frequency) ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
         }
 
         LocalDate firstDue = schedule.isEmpty() ? null : schedule.get(0).dueDate();
         LocalDate lastDue = schedule.isEmpty() ? null : schedule.get(schedule.size() - 1).dueDate();
 
+        // Contrôle 3.2 : QC − Montant de l'échéance > seuil paramétré (pour précompte sur prime uniquement)
+        boolean qcApplicable = false;
+        BigDecimal currentQc = null;
+        BigDecimal qcAfterInstalment = null;
+        BigDecimal qcThreshold = null;
+        boolean qcCompliant = true;
+        String qcMessage = null;
+
+        if ("PRIME".equalsIgnoreCase(mode)) {
+            PretQuotiteService.QuotiteSnapshot qcSnap = quotiteService.computeQuotite(member.adherent(), member.population());
+            if (qcSnap.eligiblePrecomptePrime()) {
+                qcApplicable = true;
+                qcThreshold = resolveQcThreshold(version.getId());
+                if (!qcSnap.baremeFound()) {
+                    qcCompliant = false;
+                    qcMessage = "Barème des primes non configuré pour votre Échelle " + qcSnap.echelleNormalized()
+                            + " / Échelon " + qcSnap.echelonNormalized() + ".";
+                } else {
+                    currentQc = qcSnap.quotiteCessible();
+                    qcAfterInstalment = currentQc.subtract(instalmentAmt).setScale(2, RoundingMode.HALF_UP);
+                    qcCompliant = qcAfterInstalment.compareTo(qcThreshold) > 0;
+                    if (!qcCompliant) {
+                        qcMessage = String.format(Locale.FRANCE,
+                                "Quotité cessible insuffisante : après cette échéance (%.2f DH), votre QC restante (%.2f DH) doit être strictement supérieure au seuil de %.2f DH. Augmentez le nombre d’échéances ou réduisez le montant.",
+                                instalmentAmt.doubleValue(), qcAfterInstalment.doubleValue(), qcThreshold.doubleValue());
+                    }
+                }
+            }
+        }
+
         return new AmortizationPreviewResponse(
                 "PRET", grantedAmount, inst, mode, frequency, annualRate,
                 instalmentAmt, processingFee, insuranceAmount, totalCharges, netDisbursed,
-                firstDue, lastDue, schedule
+                firstDue, lastDue, schedule,
+                qcApplicable, currentQc, qcAfterInstalment, qcThreshold, qcCompliant, qcMessage, maxByRetirement
         );
     }
 
-    private LocalDate nextDueDate(LocalDate from, String frequency) {
+    private BigDecimal resolveQcThreshold(Long versionId) {
+        return ruleRepo.findByVersionIdAndActiveTrueOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .filter(r -> "QUOTITE_MIN_REMAINING".equalsIgnoreCase(r.getRuleType()))
+                .map(PretRegleEligibilite::getReferenceValue)
+                .filter(v -> v != null && !v.isBlank())
+                .findFirst()
+                .map(v -> {
+                    try {
+                        return new BigDecimal(v.trim().replace(',', '.')).setScale(2, RoundingMode.HALF_UP);
+                    } catch (NumberFormatException e) {
+                        return new BigDecimal("1500.00");
+                    }
+                })
+                .orElse(new BigDecimal("1500.00"));
+    }
+
+    private LocalDate nextMonthlyDueDate(LocalDate from) {
         LocalDate next = from.plusMonths(1).withDayOfMonth(1);
-        if ("BIMONTHLY".equalsIgnoreCase(frequency)) {
-            while (!PRIME_MONTHS.contains(String.valueOf(next.getMonthValue()))) {
-                next = next.plusMonths(1);
-            }
-        }
         return next.withDayOfMonth(next.lengthOfMonth());
     }
 
