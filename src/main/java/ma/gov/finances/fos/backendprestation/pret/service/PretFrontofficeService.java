@@ -555,6 +555,13 @@ public class PretFrontofficeService {
         saved.setDossierNumber(String.format("%s-%d-%06d", prefix, today.getYear(), saved.getId()));
         saved = demandeRepo.saveAndFlush(saved);
 
+        // Section 4 QC : Création de la demande de prêt sur prime -> QC = QC - Montant de l'échéance
+        if (!"DON".equals(benefitKind)) {
+            quotiteService.deductQuotiteForRequest(
+                    member.adherent(), member.population(), saved.getRepaymentMode(), saved.getInstalmentAmount()
+            );
+        }
+
         // Save rule evaluation audit rows
         for (EligibilityRuleEvalDto ev : eligibility.evaluations()) {
             if (ev.ruleId() == null) continue;
@@ -666,6 +673,7 @@ public class PretFrontofficeService {
             Integer matricule,
             Long demandeId,
             Long requiredDocumentId,
+            Long demandeDocumentId,
             MultipartFile file,
             String comment
     ) {
@@ -687,21 +695,40 @@ public class PretFrontofficeService {
                     "Aucun nouveau scan n’est attendu pour le statut actuel de votre dossier.");
         }
 
-        UploadedFileResponse uploaded = uploadFile(matricule, file);
-        PretPieceJustificative piece = docRepo.findById(requiredDocumentId)
-                .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PIECE_NOT_FOUND",
-                        "Pièce justificative introuvable."));
+        // Resolve existing PretDemandeDocument first (handles cases where version pieces were re-saved with new IDs
+        // or where piece_id is null, e.g. notary RIB document).
+        PretDemandeDocument dd = null;
+        if (demandeDocumentId != null) {
+            dd = demandeDocRepo.findById(demandeDocumentId)
+                    .filter(existing -> demande.getId().equals(existing.getRequestId()))
+                    .orElse(null);
+        }
+        if (dd == null && requiredDocumentId != null) {
+            dd = demandeDocRepo.findByRequestIdAndRequiredDocumentId(demande.getId(), requiredDocumentId)
+                    .orElse(null);
+        }
+        if (dd == null && requiredDocumentId != null) {
+            dd = demandeDocRepo.findById(requiredDocumentId)
+                    .filter(existing -> demande.getId().equals(existing.getRequestId()))
+                    .orElse(null);
+        }
+        if (dd == null) {
+            if (requiredDocumentId == null) {
+                throw new PretFrontofficeException(HttpStatus.NOT_FOUND, "PIECE_NOT_FOUND",
+                        "Pièce justificative introuvable.");
+            }
+            PretPieceJustificative piece = docRepo.findById(requiredDocumentId)
+                    .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PIECE_NOT_FOUND",
+                            "Pièce justificative introuvable."));
+            PretDemandeDocument created = new PretDemandeDocument();
+            created.setRequestId(demande.getId());
+            created.setRequiredDocumentId(piece.getId());
+            created.setNature(truncate(piece.getLabel(), 200));
+            created.setMandatory(piece.isMandatory());
+            dd = demandeDocRepo.saveAndFlush(created);
+        }
 
-        PretDemandeDocument dd = demandeDocRepo
-                .findByRequestIdAndRequiredDocumentId(demande.getId(), requiredDocumentId)
-                .orElseGet(() -> {
-                    PretDemandeDocument created = new PretDemandeDocument();
-                    created.setRequestId(demande.getId());
-                    created.setRequiredDocumentId(piece.getId());
-                    created.setNature(truncate(piece.getLabel(), 200));
-                    created.setMandatory(piece.isMandatory());
-                    return demandeDocRepo.saveAndFlush(created);
-                });
+        UploadedFileResponse uploaded = uploadFile(matricule, file);
 
         List<PretDocumentVersion> existingVersions = docVersionRepo
                 .findByRequestDocumentIdOrderByVersionNumberDesc(dd.getId());
@@ -765,6 +792,14 @@ public class PretFrontofficeService {
         demande.setLastMessage(!isBlank(reason) ? reason.trim() : "Désistement effectué par l’adhérent.");
         demande.setUpdatedAtUtc(nowUtc);
         demandeRepo.saveAndFlush(demande);
+
+        // Section 4 QC : Annulation / désistement -> QC = QC + Montant de l'échéance
+        String prevUpper = prev != null ? prev.trim().toUpperCase(Locale.ROOT) : "";
+        if (!PretQuotiteService.QC_RELEASING_STATUSES.contains(prevUpper)) {
+            quotiteService.restoreQuotiteForRequest(
+                    member.adherent(), member.population(), demande.getRepaymentMode(), demande.getInstalmentAmount()
+            );
+        }
 
         PretWorkflowEtape desisteStep = workflowRepo
                 .findByVersionIdAndCodeIgnoreCase(demande.getVersionId(), "DESISTE")
@@ -1070,10 +1105,9 @@ public class PretFrontofficeService {
             if (qcSnap.eligiblePrecomptePrime()) {
                 qcApplicable = true;
                 qcThreshold = resolveQcThreshold(version.getId());
-                if (!qcSnap.baremeFound()) {
+                if (!qcSnap.quotiteAvailable()) {
                     qcCompliant = false;
-                    qcMessage = "Barème des primes non configuré pour votre Échelle " + qcSnap.echelleNormalized()
-                            + " / Échelon " + qcSnap.echelonNormalized() + ".";
+                    qcMessage = "Quotité cessible non renseignée pour votre profil.";
                 } else {
                     currentQc = qcSnap.quotiteCessible();
                     qcAfterInstalment = currentQc.subtract(instalmentAmt).setScale(2, RoundingMode.HALF_UP);
