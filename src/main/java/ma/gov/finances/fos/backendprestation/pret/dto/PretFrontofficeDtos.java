@@ -375,7 +375,8 @@ public final class PretFrontofficeDtos {
             BigDecimal amount,
             BigDecimal principal,
             BigDecimal charges,
-            String status
+            String status,
+            BigDecimal remainingBalance
     ) {}
 
     public record DemandeContractDto(

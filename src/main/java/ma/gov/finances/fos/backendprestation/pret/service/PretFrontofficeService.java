@@ -1083,8 +1083,9 @@ public class PretFrontofficeService {
                 lineAmt = instalmentAmt;
                 principal = lineAmt.subtract(interest).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
             }
+            BigDecimal remainingBeforeInstalment = balance.setScale(2, RoundingMode.HALF_UP);
             balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-            schedule.add(new AmortizationLineDto(i, dueDate, lineAmt, principal, interest, balance));
+            schedule.add(new AmortizationLineDto(i, dueDate, lineAmt, principal, interest, remainingBeforeInstalment));
             LocalDate next = "MONTHLY".equalsIgnoreCase(frequency) ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
             dueDate = next.withDayOfMonth(next.lengthOfMonth());
         }
@@ -1406,11 +1407,23 @@ public class PretFrontofficeService {
                 .map(c -> {
                     List<DemandeScheduleLineDto> lines = echeancierRepo
                             .findFirstByContractIdOrderByVersionDesc(c.getId())
-                            .map(ech -> echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId()).stream()
-                                    .map(l -> new DemandeScheduleLineDto(
+                            .map(ech -> {
+                                List<PretEcheance> rawLines = echeanceRepo.findByScheduleIdOrderByNumberAsc(ech.getId());
+                                List<DemandeScheduleLineDto> built = new ArrayList<>(rawLines.size());
+                                BigDecimal rem = c.getGrantedAmount() != null
+                                        ? c.getGrantedAmount().setScale(2, RoundingMode.HALF_UP)
+                                        : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+                                for (PretEcheance l : rawLines) {
+                                    BigDecimal remBefore = rem;
+                                    BigDecimal princ = l.getPrincipal() != null ? l.getPrincipal() : BigDecimal.ZERO;
+                                    rem = rem.subtract(princ).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+                                    built.add(new DemandeScheduleLineDto(
                                             l.getNumber(), l.getDueDate(), l.getAmount(),
-                                            l.getPrincipal(), l.getCharges(), l.getStatus()
-                                    )).toList())
+                                            l.getPrincipal(), l.getCharges(), l.getStatus(), remBefore
+                                    ));
+                                }
+                                return built;
+                            })
                             .orElse(List.of());
                     return new DemandeContractDto(
                             c.getId(), c.getContractNumber(), c.getGrantedAmount(), c.getInstalments(),
