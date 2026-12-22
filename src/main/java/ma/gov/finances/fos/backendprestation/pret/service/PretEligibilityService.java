@@ -330,14 +330,13 @@ public class PretEligibilityService {
         return switch (type) {
             case "MEMBER_STATUS_REGULAR" -> {
                 boolean notDouanes = a.getDirection() == null || !a.getDirection().trim().equalsIgnoreCase("Douanes");
-                boolean hasAccess = a.getADroitAaccesAprestation() == null || Boolean.TRUE.equals(a.getADroitAaccesAprestation());
                 boolean posDroit = a.getPosition() == null || a.getPosition().isDroit();
                 boolean popMatches = true;
                 if ("ACTIVE".equalsIgnoreCase(ref)) popMatches = "ACTIVE".equals(member.population());
                 else if ("RETIRED".equalsIgnoreCase(ref)) popMatches = "RETIRED".equals(member.population());
                 if ("NEQ".equals(op)) popMatches = !popMatches;
 
-                boolean ok = notDouanes && hasAccess && posDroit && popMatches;
+                boolean ok = notDouanes && posDroit && popMatches;
                 String val = "statut=" + member.population()
                         + (a.getDirection() != null ? ", dir=" + a.getDirection() : "");
                 yield new RuleCheck(ok, val);
@@ -509,17 +508,14 @@ public class PretEligibilityService {
                 if (!qcSnap.eligiblePrecomptePrime()) {
                     yield new RuleCheck(true, "Non soumis au précompte sur prime");
                 }
-                if (!qcSnap.baremeFound()) {
-                    yield new RuleCheck(false,
-                            "Barème de prime non configuré pour Échelle " + qcSnap.echelleNormalized()
-                                    + " / Échelon " + qcSnap.echelonNormalized());
+                if (!qcSnap.quotiteAvailable()) {
+                    yield new RuleCheck(false, "Quotité cessible non renseignée pour votre profil.");
                 }
                 double threshold = parseDoubleOr(ref, 1500.0);
                 double qcVal = qcSnap.quotiteCessible().doubleValue();
                 // Contrôle 3.1 : QC > seuil paramétré (strictement supérieur)
                 boolean ok = qcVal > threshold + 0.0001;
-                String examined = String.format(Locale.US, "QC = %.2f DH (Prime %.2f − En cours %.2f) ; seuil > %.2f DH",
-                        qcVal, qcSnap.montantPrime().doubleValue(), qcSnap.totalEcheancesEnCours().doubleValue(), threshold);
+                String examined = String.format(Locale.US, "QC = %.2f DH ; seuil > %.2f DH", qcVal, threshold);
                 yield new RuleCheck(ok, examined);
             }
             case "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE" ->

@@ -108,13 +108,14 @@ public class PretFrontofficeController {
     @PostMapping(value = "/demandes/{demandeId}/rescan", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<MemberDemandeDetailDto> rescanDocument(
             @PathVariable Long demandeId,
-            @RequestParam Long requiredDocumentId,
+            @RequestParam(required = false) Long requiredDocumentId,
+            @RequestParam(required = false) Long demandeDocumentId,
             @RequestPart("file") MultipartFile file,
             @RequestParam(required = false) String comment,
             HttpServletRequest request
     ) {
         return ResponseEntity.ok(service.rescanDocument(
-                requireMatricule(request), demandeId, requiredDocumentId, file, comment
+                requireMatricule(request), demandeId, requiredDocumentId, demandeDocumentId, file, comment
         ));
     }
 
