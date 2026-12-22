@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface PretPrestationRepository extends JpaRepository<PretPrestation, Long> {
     List<PretPrestation> findByActiveTrueOrderByDisplayOrderAscIdAsc();
+    List<PretPrestation> findAllByOrderByDisplayOrderAscIdAsc();
 }

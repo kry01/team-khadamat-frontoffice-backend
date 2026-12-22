@@ -112,7 +112,9 @@ public final class PretFrontofficeDtos {
             EligibilityResultDto eligibility,
             int frontStepsCount,
             Long activeRequestId,
-            String activeRequestStatus
+            String activeRequestStatus,
+            boolean active,
+            String versionStatus
     ) {}
 
     public record RepaymentOptionDto(

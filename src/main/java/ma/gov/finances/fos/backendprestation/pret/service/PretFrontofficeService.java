@@ -126,17 +126,44 @@ public class PretFrontofficeService {
     @Transactional(readOnly = true)
     public List<CatalogPrestationDto> getCatalog(Integer matricule) {
         MemberContext member = eligibilityService.loadMemberContext(matricule);
-        List<PretPrestation> activePrestations = prestationRepo.findByActiveTrueOrderByDisplayOrderAscIdAsc();
+        List<PretPrestation> allPrestations = prestationRepo.findAllByOrderByDisplayOrderAscIdAsc();
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
 
         List<CatalogPrestationDto> result = new ArrayList<>();
-        for (PretPrestation p : activePrestations) {
+        for (PretPrestation p : allPrestations) {
             List<PretPrestationVersion> published = versionRepo
                     .findByPrestationIdAndStatusOrderByIdDesc(p.getId(), "PUBLIEE");
-            if (published.isEmpty()) continue;
+            PretPrestationVersion version;
+            if (!published.isEmpty()) {
+                version = published.get(0);
+            } else {
+                List<PretPrestationVersion> closed = versionRepo
+                        .findByPrestationIdAndStatusOrderByIdDesc(p.getId(), "CLOTUREE");
+                if (closed.isEmpty()) continue;
+                version = closed.get(0);
+            }
 
-            PretPrestationVersion version = published.get(0);
-            result.add(buildCatalogPrestationDto(p, version, member, allMemberRequests));
+            List<PretPlageMontant> ranges = rangeRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(version.getId());
+            if (!ranges.isEmpty() && eligibilityService.resolveFormula(version, ranges, member) == null) {
+                // Ne pas afficher les prestations dont aucune formule ne correspond à l'échelle / statut de l'adhérent
+                continue;
+            }
+            CatalogPrestationDto dto = buildCatalogPrestationDto(p, version, member, allMemberRequests);
+            boolean blockedByGradeRule = dto.eligibility() != null
+                    && dto.eligibility().evaluations() != null
+                    && dto.eligibility().evaluations().stream().anyMatch(ev ->
+                        !ev.passed()
+                        && "BLOQUANT".equalsIgnoreCase(ev.effect())
+                        && (
+                            "FORMULA_MATCH".equalsIgnoreCase(ev.code())
+                            || (ev.ruleType() != null && (ev.ruleType().toUpperCase(Locale.ROOT).contains("GRADE")
+                                || ev.ruleType().toUpperCase(Locale.ROOT).contains("ECHELLE")))
+                        )
+                    );
+            if (blockedByGradeRule) {
+                continue;
+            }
+            result.add(dto);
         }
         return result;
     }
@@ -144,13 +171,17 @@ public class PretFrontofficeService {
     @Transactional(readOnly = true)
     public CatalogDetailDto getCatalogDetail(Integer matricule, Long versionId) {
         MemberContext member = eligibilityService.loadMemberContext(matricule);
-        PretPrestationVersion version = versionRepo.findByIdAndStatus(versionId, "PUBLIEE")
+        PretPrestationVersion version = versionRepo.findById(versionId)
+                .filter(v -> "PUBLIEE".equalsIgnoreCase(v.getStatus()) || "CLOTUREE".equalsIgnoreCase(v.getStatus()))
                 .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "VERSION_NOT_PUBLISHED",
                         "Cette prestation n’est pas publiée ou n’existe pas."));
         PretPrestation prestation = prestationRepo.findById(version.getPrestationId())
-                .filter(PretPrestation::isActive)
-                .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_INACTIVE",
-                        "Cette prestation n’est actuellement pas active."));
+                .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND",
+                        "Cette prestation n’existe pas."));
+        if (!prestation.isActive()) {
+            throw new PretFrontofficeException(HttpStatus.SERVICE_UNAVAILABLE, "PRESTATION_INACTIVE",
+                    "Cette prestation est temporairement indisponible. Vous ne pouvez pas y accéder pour le moment — veuillez réessayer dans quelques minutes.");
+        }
 
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
         CatalogPrestationDto summary = buildCatalogPrestationDto(prestation, version, member, allMemberRequests);
@@ -852,7 +883,9 @@ public class PretFrontofficeService {
                 eligibility,
                 stepsCount,
                 openReq != null ? openReq.getId() : null,
-                openReq != null ? openReq.getStatus() : null
+                openReq != null ? openReq.getStatus() : null,
+                p.isActive(),
+                defaultUpper(version.getStatus(), "PUBLIEE")
         );
     }
 
