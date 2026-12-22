@@ -113,19 +113,19 @@ public class PretEligibilityService {
     }
 
     /**
-     * Automatically resolves the applicable amount/benefit formula from the member's logged-in profile (population + grade).
-     * Never relies on user-entered grade.
+     * Returns ALL applicable formulas matching the logged-in member's population + grade.
+     * Supports multiple formulas for the same grade (e.g. Échelle >= 12 having 100k–500k and 100k–800k).
      */
-    public ResolvedFormulaDto resolveFormula(
+    public List<ResolvedFormulaDto> resolveAllMatchingFormulas(
             PretPrestationVersion version,
             List<PretPlageMontant> ranges,
             MemberContext member
     ) {
         if (ranges == null || ranges.isEmpty()) {
-            return null;
+            return List.of();
         }
         String versionNature = defaultUpper(version.getNature(), "PRET");
-        PretPlageMontant matched = null;
+        List<ResolvedFormulaDto> matches = new ArrayList<>();
 
         for (PretPlageMontant r : ranges) {
             String pop = defaultUpper(r.getBeneficiaryType(), "ALL");
@@ -138,14 +138,43 @@ public class PretEligibilityService {
                 if (r.getMinGrade() != null && member.grade() < r.getMinGrade()) continue;
                 if (r.getMaxGrade() != null && member.grade() > r.getMaxGrade()) continue;
             }
-            matched = r;
-            break;
+            matches.add(toResolvedFormulaDto(r, versionNature));
         }
+        return matches;
+    }
 
-        if (matched == null) {
-            return null;
+    /**
+     * Automatically resolves the applicable amount/benefit formula from the member's logged-in profile (population + grade).
+     * Never relies on user-entered grade.
+     */
+    public ResolvedFormulaDto resolveFormula(
+            PretPrestationVersion version,
+            List<PretPlageMontant> ranges,
+            MemberContext member
+    ) {
+        List<ResolvedFormulaDto> all = resolveAllMatchingFormulas(version, ranges, member);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    public ResolvedFormulaDto resolveFormulaById(
+            PretPrestationVersion version,
+            List<PretPlageMontant> ranges,
+            MemberContext member,
+            Long requestedRangeId
+    ) {
+        List<ResolvedFormulaDto> all = resolveAllMatchingFormulas(version, ranges, member);
+        if (all.isEmpty()) return null;
+        if (requestedRangeId != null) {
+            return all.stream()
+                    .filter(f -> requestedRangeId.equals(f.rangeId()))
+                    .findFirst()
+                    .orElseThrow(() -> new PretFrontofficeException(HttpStatus.BAD_REQUEST, "FORMULA_NOT_ELIGIBLE",
+                            "La formule sélectionnée ne correspond pas à votre échelle ou statut."));
         }
+        return all.get(0);
+    }
 
+    private ResolvedFormulaDto toResolvedFormulaDto(PretPlageMontant matched, String versionNature) {
         String benefitKind = "DON".equals(versionNature)
                 ? "DON"
                 : "PRET".equals(versionNature)

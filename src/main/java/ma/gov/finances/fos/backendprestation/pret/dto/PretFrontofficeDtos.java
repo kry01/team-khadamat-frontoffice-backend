@@ -124,7 +124,8 @@ public final class PretFrontofficeDtos {
             String frequency,
             Integer minGrade,
             Integer maxGrade,
-            BigDecimal amountCap
+            BigDecimal amountCap,
+            Long rangeId
     ) {}
 
     public record ChargeDto(
@@ -138,7 +139,11 @@ public final class PretFrontofficeDtos {
             String beneficiaryType,
             String description,
             String descriptionAr,
-            boolean toConfirm
+            boolean toConfirm,
+            String conditionField,
+            String conditionOperator,
+            String conditionValue,
+            String conditionValueMax
     ) {}
 
     public record CustomParamDto(
@@ -200,13 +205,16 @@ public final class PretFrontofficeDtos {
             List<RequiredDocDto> requiredDocuments,
             List<WizardStepDto> frontSteps,
             boolean allowWithdrawal,
-            List<String> withdrawalStatuses
+            List<String> withdrawalStatuses,
+            String notaryRibPhase,
+            List<ResolvedFormulaDto> matchingFormulas
     ) {}
 
     // ===== AMORTIZATION PREVIEW =====
 
     public record AmortizationPreviewRequest(
             @NotNull Long versionId,
+            Long rangeId,
             BigDecimal requestedAmount,
             BigDecimal declaredBaseAmount,
             Integer instalments,
@@ -271,6 +279,7 @@ public final class PretFrontofficeDtos {
 
     public record SubmitDemandeRequest(
             @NotNull Long versionId,
+            Long rangeId,
             BigDecimal requestedAmount,
             BigDecimal declaredBaseAmount,
             Integer instalments,
@@ -282,6 +291,7 @@ public final class PretFrontofficeDtos {
             String notaryPhone,
             String notaryAddress,
             String notaryRib,
+            Long notaryDocumentFileId,
             Map<String, String> customParameters,
             List<ConsentSubmissionItem> consents,
             List<UploadedDocLink> uploadedDocuments
