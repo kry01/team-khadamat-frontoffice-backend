@@ -1224,12 +1224,23 @@ public class PretFrontofficeService {
                 .findByVersionIdAndCodeIgnoreCase(d.getVersionId(), d.getStatus())
                 .orElse(null);
 
-        String frontLabel = wf != null ? wf.getFrontofficeLabel() : d.getStatus();
-        String frontLabelAr = wf != null ? wf.getFrontofficeLabelAr() : null;
-        String frontDesc = wf != null ? wf.getFrontDescription() : null;
-        String badge = wf != null ? wf.getBadgeKind() : "neutral";
-        String memberAction = wf != null ? defaultUpper(wf.getExpectedMemberAction(), "WAIT") : "WAIT";
-        boolean finalState = wf != null && wf.isFinalState();
+        boolean isDesiste = "DESISTE".equalsIgnoreCase(d.getStatus());
+        String frontLabel = wf != null && !isBlank(wf.getFrontofficeLabel()) && !"DESISTE".equalsIgnoreCase(wf.getFrontofficeLabel().trim())
+                ? wf.getFrontofficeLabel()
+                : (isDesiste ? "Désisté" : d.getStatus());
+        String frontLabelAr = wf != null
+                ? wf.getFrontofficeLabelAr()
+                : (isDesiste ? "تم التراجع" : null);
+        String frontDesc = wf != null
+                ? wf.getFrontDescription()
+                : (isDesiste ? "Vous vous êtes désisté de cette demande." : null);
+        String badge = wf != null
+                ? wf.getBadgeKind()
+                : (isDesiste ? "danger" : "neutral");
+        String memberAction = wf != null
+                ? defaultUpper(wf.getExpectedMemberAction(), "WAIT")
+                : (isDesiste ? "NONE" : "WAIT");
+        boolean finalState = isDesiste || (wf != null && wf.isFinalState());
         boolean withdrawable = version != null && !finalState && canWithdraw(version, d.getStatus());
 
         return new MemberDemandeSummaryDto(
@@ -1265,9 +1276,31 @@ public class PretFrontofficeService {
         Map<String, PretWorkflowEtape> wfByCode = allWfSteps
                 .stream()
                 .collect(Collectors.toMap(w -> defaultUpper(w.getCode(), ""), w -> w, (a, b) -> a));
-        List<WorkflowStepDto> workflowSteps = allWfSteps.stream()
-                .map(this::toWorkflowStepDto)
-                .toList();
+        List<WorkflowStepDto> workflowSteps = new ArrayList<>(
+                allWfSteps.stream().map(this::toWorkflowStepDto).toList()
+        );
+        if ("DESISTE".equalsIgnoreCase(d.getStatus()) && !wfByCode.containsKey("DESISTE")) {
+            int nextOrder = workflowSteps.stream()
+                    .map(WorkflowStepDto::stepOrder)
+                    .filter(Objects::nonNull)
+                    .max(Integer::compareTo)
+                    .orElse(0) + 1;
+            workflowSteps.add(new WorkflowStepDto(
+                    -1L,
+                    "DESISTE",
+                    "Désisté",
+                    "تم التراجع",
+                    "Vous vous êtes désisté de cette demande.",
+                    "تم تسجيل تراجعكم عن هذا الطلب.",
+                    nextOrder,
+                    "ADHERENT",
+                    "NONE",
+                    "ALL",
+                    "danger",
+                    false,
+                    true
+            ));
+        }
 
         List<PretDemandeMotifRejet> rawRejections = demandeMotifRejetRepo
                 .findByRequestIdOrderByRecordedAtUtcDescIdDesc(d.getId());
@@ -1318,12 +1351,16 @@ public class PretFrontofficeService {
         List<DemandeHistoryItemDto> history = historyRepo
                 .findByRequestIdOrderByActionAtUtcDescIdDesc(d.getId()).stream()
                 .map(h -> {
-                    PretWorkflowEtape st = wfByCode.get(defaultUpper(h.getNewStatus(), ""));
+                    String newStatusUpper = defaultUpper(h.getNewStatus(), "");
+                    PretWorkflowEtape st = wfByCode.get(newStatusUpper);
+                    String label = st != null
+                            ? st.getFrontofficeLabel()
+                            : ("DESISTE".equals(newStatusUpper) ? "Désisté" : h.getNewStatus());
                     return new DemandeHistoryItemDto(
                             h.getId(),
                             h.getPreviousStatus(),
                             h.getNewStatus(),
-                            st != null ? st.getFrontofficeLabel() : h.getNewStatus(),
+                            label,
                             h.getActorName(),
                             h.getActorRole(),
                             h.getComment(),
