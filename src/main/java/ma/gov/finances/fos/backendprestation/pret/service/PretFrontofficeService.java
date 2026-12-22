@@ -40,7 +40,7 @@ public class PretFrontofficeService {
     private String uploadDir;
 
     private final PretEligibilityService eligibilityService;
-    private final PretTypePrestationRepository typeRepo;
+    private final PretQuotiteService quotiteService;
     private final PretPrestationRepository prestationRepo;
     private final PretPrestationVersionRepository versionRepo;
     private final PretPlageMontantRepository rangeRepo;
@@ -61,11 +61,13 @@ public class PretFrontofficeService {
     private final PretContratRepository contratRepo;
     private final PretEcheancierRepository echeancierRepo;
     private final PretEcheanceRepository echeanceRepo;
+    private final PretDemandeMotifRejetRepository demandeMotifRejetRepo;
+    private final PretMotifRejetRepository motifRejetRepo;
     private final ObjectMapper mapper;
 
     public PretFrontofficeService(
             PretEligibilityService eligibilityService,
-            PretTypePrestationRepository typeRepo,
+            PretQuotiteService quotiteService,
             PretPrestationRepository prestationRepo,
             PretPrestationVersionRepository versionRepo,
             PretPlageMontantRepository rangeRepo,
@@ -86,10 +88,12 @@ public class PretFrontofficeService {
             PretContratRepository contratRepo,
             PretEcheancierRepository echeancierRepo,
             PretEcheanceRepository echeanceRepo,
+            PretDemandeMotifRejetRepository demandeMotifRejetRepo,
+            PretMotifRejetRepository motifRejetRepo,
             ObjectMapper mapper
     ) {
         this.eligibilityService = eligibilityService;
-        this.typeRepo = typeRepo;
+        this.quotiteService = quotiteService;
         this.prestationRepo = prestationRepo;
         this.versionRepo = versionRepo;
         this.rangeRepo = rangeRepo;
@@ -110,6 +114,8 @@ public class PretFrontofficeService {
         this.contratRepo = contratRepo;
         this.echeancierRepo = echeancierRepo;
         this.echeanceRepo = echeanceRepo;
+        this.demandeMotifRejetRepo = demandeMotifRejetRepo;
+        this.motifRejetRepo = motifRejetRepo;
         this.mapper = mapper;
     }
 
@@ -121,8 +127,6 @@ public class PretFrontofficeService {
     public List<CatalogPrestationDto> getCatalog(Integer matricule) {
         MemberContext member = eligibilityService.loadMemberContext(matricule);
         List<PretPrestation> activePrestations = prestationRepo.findByActiveTrueOrderByDisplayOrderAscIdAsc();
-        Map<Long, PretTypePrestation> typesMap = typeRepo.findAll().stream()
-                .collect(Collectors.toMap(PretTypePrestation::getId, t -> t));
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
 
         List<CatalogPrestationDto> result = new ArrayList<>();
@@ -132,7 +136,7 @@ public class PretFrontofficeService {
             if (published.isEmpty()) continue;
 
             PretPrestationVersion version = published.get(0);
-            result.add(buildCatalogPrestationDto(p, version, typesMap.get(p.getTypeId()), member, allMemberRequests));
+            result.add(buildCatalogPrestationDto(p, version, member, allMemberRequests));
         }
         return result;
     }
@@ -148,30 +152,58 @@ public class PretFrontofficeService {
                 .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_INACTIVE",
                         "Cette prestation n’est actuellement pas active."));
 
-        PretTypePrestation type = typeRepo.findById(prestation.getTypeId()).orElse(null);
         List<PretDemande> allMemberRequests = demandeRepo.findByMemberIdOrderByIdDesc(member.adherent().getId());
-        CatalogPrestationDto summary = buildCatalogPrestationDto(prestation, version, type, member, allMemberRequests);
+        CatalogPrestationDto summary = buildCatalogPrestationDto(prestation, version, member, allMemberRequests);
 
         String benefitKind = summary.resolvedFormula() != null
                 ? summary.resolvedFormula().benefitKind()
                 : defaultUpper(version.getNature(), "PRET");
 
+        List<PretPlageMontant> allRanges = rangeRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(versionId);
+        List<ResolvedFormulaDto> matchingFormulas = eligibilityService.resolveAllMatchingFormulas(version, allRanges, member);
+        Set<Long> matchingRangeIds = matchingFormulas.stream()
+                .map(ResolvedFormulaDto::rangeId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        LocalDate today = LocalDate.now(CASABLANCA);
+        LocalDate firstPrimeDue = PretQuotiteService.computeFirstPrimeDueDate(today, version);
+        Integer maxPrimeByRetirement = "ACTIVE".equals(member.population())
+                ? PretQuotiteService.computeMaxPrimeInstalmentsBeforeRetirement(firstPrimeDue, member.adherent().getDate_retraite())
+                : null;
+
         List<RepaymentOptionDto> repayments = "DON".equals(benefitKind)
                 ? List.of()
                 : repaymentRepo.findByVersionIdOrderByIdAsc(versionId).stream()
                 .filter(o -> eligibilityService.matchesApplicability(o.getBeneficiaryType(), member.population(), benefitKind))
-                .map(o -> new RepaymentOptionDto(
-                        o.getId(), o.getBeneficiaryType(), o.getMode(),
-                        o.getMinInstalments(), o.getMaxInstalments(), o.getFrequency(),
-                        o.getMinGrade(), o.getMaxGrade(), o.getAmountCap()
-                )).toList();
+                .filter(o -> o.getRangeId() == null || matchingRangeIds.contains(o.getRangeId()))
+                .filter(o -> {
+                    if (o.getRangeId() != null) return true;
+                    if (o.getMinGrade() == null && o.getMaxGrade() == null) return true;
+                    if (member.grade() == null) return false;
+                    if (o.getMinGrade() != null && member.grade() < o.getMinGrade()) return false;
+                    return o.getMaxGrade() == null || member.grade() <= o.getMaxGrade();
+                })
+                .map(o -> {
+                    int effMax = o.getMaxInstalments() != null ? o.getMaxInstalments() : 18;
+                    if ("PRIME".equalsIgnoreCase(o.getMode()) && maxPrimeByRetirement != null) {
+                        effMax = Math.min(effMax, maxPrimeByRetirement);
+                    }
+                    return new RepaymentOptionDto(
+                            o.getId(), o.getBeneficiaryType(), o.getMode(),
+                            o.getMinInstalments(), effMax, o.getFrequency(),
+                            o.getMinGrade(), o.getMaxGrade(), o.getAmountCap(),
+                            o.getRangeId()
+                    );
+                }).toList();
 
         List<ChargeDto> charges = chargeRepo.findByVersionIdOrderByIdAsc(versionId).stream()
                 .filter(c -> eligibilityService.matchesApplicability(c.getBeneficiaryType(), member.population(), benefitKind))
                 .map(c -> new ChargeDto(
                         c.getId(), c.getCode(), c.getChargeType(), c.getRatePercent(),
                         c.getFixedAmount(), c.getMinCapital(), c.getMaxCapital(),
-                        c.getBeneficiaryType(), c.getDescription(), c.getDescriptionAr(), c.isToConfirm()
+                        c.getBeneficiaryType(), c.getDescription(), c.getDescriptionAr(), c.isToConfirm(),
+                        c.getConditionField(), c.getConditionOperator(), c.getConditionValue(), c.getConditionValueMax()
                 )).toList();
 
         List<CustomParamDto> customParams = paramRepo
@@ -211,6 +243,12 @@ public class PretFrontofficeService {
                         s.isMandatory(), s.getStepOrder(), s.getCondition()
                 )).toList();
 
+        List<WorkflowStepDto> workflowSteps = workflowRepo
+                .findByVersionIdOrderByStepOrderAscIdAsc(versionId).stream()
+                .filter(w -> eligibilityService.matchesApplicability(w.getCondition(), member.population(), benefitKind))
+                .map(this::toWorkflowStepDto)
+                .toList();
+
         return new CatalogDetailDto(
                 summary,
                 member.profileDto(),
@@ -222,7 +260,10 @@ public class PretFrontofficeService {
                 requiredDocs,
                 steps,
                 version.isAllowWithdrawal(),
-                parseCsv(version.getWithdrawalStatuses())
+                parseCsv(version.getWithdrawalStatuses()),
+                defaultUpper(version.getNotaryRibPhase(), "NONE"),
+                matchingFormulas,
+                workflowSteps
         );
     }
 
@@ -234,7 +275,7 @@ public class PretFrontofficeService {
                         "Version de prestation introuvable ou non publiée."));
 
         List<PretPlageMontant> ranges = rangeRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(version.getId());
-        ResolvedFormulaDto formula = eligibilityService.resolveFormula(version, ranges, member);
+        ResolvedFormulaDto formula = eligibilityService.resolveFormulaById(version, ranges, member, req.rangeId());
         if (formula == null) {
             throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "NO_MATCHING_FORMULA",
                     "Aucune formule ne correspond à votre profil.");
@@ -307,7 +348,7 @@ public class PretFrontofficeService {
                         "Prestation inactive."));
 
         List<PretPlageMontant> ranges = rangeRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(version.getId());
-        ResolvedFormulaDto formula = eligibilityService.resolveFormula(version, ranges, member);
+        ResolvedFormulaDto formula = eligibilityService.resolveFormulaById(version, ranges, member, req.rangeId());
         if (formula == null) {
             throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "NO_MATCHING_FORMULA",
                     "Aucune formule ne correspond à votre profil.");
@@ -318,6 +359,10 @@ public class PretFrontofficeService {
         AmortizationPreviewResponse calc = calculateAmortization(
                 version, formula, member, grantedAmount, req.instalments(), req.repaymentMode()
         );
+        if (calc.qcApplicable() && !calc.qcCompliant()) {
+            throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "QUOTITE_INSUFFICIENT",
+                    calc.qcMessage() != null ? calc.qcMessage() : "Quotité cessible insuffisante après prélèvement de l’échéance.");
+        }
 
         Integer durationYears = null;
         if ("PRET".equals(benefitKind) && calc.instalments() != null && calc.instalments() > 0) {
@@ -351,12 +396,17 @@ public class PretFrontofficeService {
                 .filter(s -> eligibilityService.matchesApplicability(s.getCondition(), member.population(), benefitKind))
                 .toList();
 
-        boolean needsNotary = activeSteps.stream()
-                .anyMatch(s -> s.isMandatory() && "NOTARY_VALIDATION".equalsIgnoreCase(s.getStepType()));
-        if (needsNotary) {
-            if (isBlank(req.notarySurname()) || isBlank(req.notaryRib()) || req.notaryRib().replaceAll("\\s+", "").length() != 24) {
-                throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "NOTARY_REQUIRED",
-                        "Les coordonnées et le RIB (24 chiffres) du notaire sont obligatoires.");
+        // Règle notaire : l'adhérent ne saisit JAMAIS le RIB du notaire (saisi exclusivement par le gestionnaire métier).
+        // Si phase = CREATION, l'adhérent joint le scan du RIB / engagement notarié.
+        String notaryPhase = defaultUpper(version.getNotaryRibPhase(), "NONE");
+        boolean needsNotaryScanAtCreation = "CREATION".equals(notaryPhase)
+                || ("NONE".equals(notaryPhase) && activeSteps.stream()
+                        .anyMatch(s -> s.isMandatory() && "NOTARY_VALIDATION".equalsIgnoreCase(s.getStepType())));
+        if (needsNotaryScanAtCreation && req.notaryDocumentFileId() == null) {
+            boolean hasNotaryInPhase1 = req.uploadedDocuments() != null && !req.uploadedDocuments().isEmpty();
+            if (!hasNotaryInPhase1) {
+                throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "NOTARY_SCAN_REQUIRED",
+                        "Veuillez joindre le scan du RIB du notaire ou de l’engagement notarié.");
             }
         }
 
@@ -412,6 +462,15 @@ public class PretFrontofficeService {
                 }
             }
         }
+        // Règle de gestion obligatoire : pour tout PRÊT, l'autorisation de prélèvement est exigée
+        // indépendamment du paramétrage des étapes Front-Office.
+        if ("PRET".equals(benefitKind)) {
+            ConsentSubmissionItem deductionConsent = consentByType.get("CONSENT_DEDUCTION");
+            if (deductionConsent == null || !deductionConsent.accepted()) {
+                throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "CONSENT_DEDUCTION_REQUIRED",
+                        "Vous devez accepter l’autorisation de prélèvement avant de soumettre une demande de prêt.");
+            }
+        }
         for (PretEtapeParcoursFront cs : requiredConsents) {
             ConsentSubmissionItem submitted = consentByType.get(cs.getStepType().toUpperCase(Locale.ROOT));
             if (submitted == null || !submitted.accepted()) {
@@ -447,7 +506,8 @@ public class PretFrontofficeService {
         demande.setNotaryEmail(clean(req.notaryEmail()));
         demande.setNotaryPhone(clean(req.notaryPhone()));
         demande.setNotaryAddress(clean(req.notaryAddress()));
-        demande.setNotaryRib(cleanRib(req.notaryRib()));
+        // Le RIB du notaire n'est jamais saisi par l'adhérent : il est saisi exclusivement par le gestionnaire métier.
+        demande.setNotaryRib(null);
         demande.setCustomParametersJson(writeJsonSafe(submittedParams));
         demande.setInstalmentAmount(calc.instalmentAmount());
         demande.setProcessingFee(calc.processingFee());
@@ -490,6 +550,28 @@ public class PretFrontofficeService {
                     : (submitted != null && !isBlank(submitted.consentText()) ? submitted.consentText() : cs.getLabel());
             c.setConsentText(truncate(text, 2000));
             consentRepo.save(c);
+        }
+
+        // Link uploaded notary scan (RIB / engagement notarié) if attached at creation
+        if (req.notaryDocumentFileId() != null) {
+            PretFichierStocke notaryFile = fileRepo.findById(req.notaryDocumentFileId())
+                    .orElseThrow(() -> new PretFrontofficeException(HttpStatus.BAD_REQUEST, "FILE_NOT_FOUND",
+                            "Fichier scan notaire introuvable (id=" + req.notaryDocumentFileId() + ")."));
+            PretDemandeDocument dd = new PretDemandeDocument();
+            dd.setRequestId(saved.getId());
+            dd.setRequiredDocumentId(null);
+            dd.setNature("RIB du notaire / Engagement notarié (scan)");
+            dd.setMandatory(true);
+            PretDemandeDocument savedNotaryDd = demandeDocRepo.saveAndFlush(dd);
+
+            PretDocumentVersion dv = new PretDocumentVersion();
+            dv.setRequestDocumentId(savedNotaryDd.getId());
+            dv.setFileId(notaryFile.getId());
+            dv.setVersionNumber(1);
+            dv.setStatus("DEPOSE");
+            dv.setUploadedBy(member.adherent().getId());
+            dv.setUploadedAtUtc(nowUtc);
+            docVersionRepo.save(dv);
         }
 
         // Link uploaded documents
@@ -702,7 +784,6 @@ public class PretFrontofficeService {
     private CatalogPrestationDto buildCatalogPrestationDto(
             PretPrestation p,
             PretPrestationVersion version,
-            PretTypePrestation type,
             MemberContext member,
             List<PretDemande> allMemberRequests
     ) {
@@ -744,8 +825,8 @@ public class PretFrontofficeService {
                 p.getId(),
                 version.getId(),
                 p.getCode(),
-                type != null ? type.getCode() : null,
-                type != null ? type.getLabel() : null,
+                null,
+                p.getTemplateLabel(),
                 p.getLabel(),
                 p.getLabelAr(),
                 p.getTagline(),
@@ -827,39 +908,36 @@ public class PretFrontofficeService {
                 .filter(c -> eligibilityService.matchesApplicability(c.getBeneficiaryType(), member.population(), benefitKind))
                 .toList();
 
-        BigDecimal processingFee = BigDecimal.ZERO;
-        BigDecimal insuranceAmount = BigDecimal.ZERO;
-        for (PretChargePrestation c : applicableCharges) {
-            BigDecimal val = BigDecimal.ZERO;
-            if (c.getRatePercent() != null && c.getRatePercent().signum() > 0) {
-                val = val.add(grantedAmount.multiply(c.getRatePercent())
-                        .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
-            }
-            if (c.getFixedAmount() != null && c.getFixedAmount().signum() > 0) {
-                val = val.add(c.getFixedAmount().setScale(2, RoundingMode.HALF_UP));
-            }
-            if ("ASSURANCE".equalsIgnoreCase(c.getChargeType())) {
-                insuranceAmount = insuranceAmount.add(val);
-            } else {
-                processingFee = processingFee.add(val);
-            }
-        }
-        BigDecimal totalCharges = processingFee.add(insuranceAmount).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal netDisbursed = grantedAmount.subtract(totalCharges).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
-
         if ("DON".equals(benefitKind)) {
+            BigDecimal[] donCharges = computeChargesForDossier(
+                    applicableCharges, grantedAmount, 0, 0.0, 0.0, "NONE", member
+            );
+            BigDecimal processingFee = donCharges[0];
+            BigDecimal insuranceAmount = donCharges[1];
+            BigDecimal totalCharges = processingFee.add(insuranceAmount).setScale(2, RoundingMode.HALF_UP);
+            BigDecimal netDisbursed = grantedAmount.subtract(totalCharges).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
             return new AmortizationPreviewResponse(
                     "DON", grantedAmount, 0, "NONE", "NONE", BigDecimal.ZERO,
                     BigDecimal.ZERO, processingFee, insuranceAmount, totalCharges, netDisbursed,
-                    null, null, List.of()
+                    null, null, List.of(),
+                    false, null, null, null, true, null, null
             );
         }
 
-        // PRET: resolve repayment option
-        List<PretOptionRemboursement> options = repaymentRepo.findByVersionIdOrderByIdAsc(version.getId())
+        // PRET: resolve repayment option (prefer options linked to the selected formula's rangeId, fallback to global)
+        List<PretOptionRemboursement> allPopOptions = repaymentRepo.findByVersionIdOrderByIdAsc(version.getId())
                 .stream()
                 .filter(o -> eligibilityService.matchesApplicability(o.getBeneficiaryType(), member.population(), "PRET"))
                 .toList();
+        List<PretOptionRemboursement> linkedOptions = formula.rangeId() != null
+                ? allPopOptions.stream().filter(o -> formula.rangeId().equals(o.getRangeId())).toList()
+                : List.of();
+        List<PretOptionRemboursement> options = !linkedOptions.isEmpty()
+                ? linkedOptions
+                : allPopOptions.stream().filter(o -> o.getRangeId() == null).toList();
+        if (options.isEmpty()) {
+            options = allPopOptions;
+        }
         PretOptionRemboursement opt = options.stream()
                 .filter(o -> requestedRepaymentMode != null && requestedRepaymentMode.equalsIgnoreCase(o.getMode()))
                 .findFirst()
@@ -868,16 +946,48 @@ public class PretFrontofficeService {
         String mode = opt != null ? opt.getMode() : ("RETIRED".equals(member.population()) ? "PENSION" : "PRIME");
         String frequency = opt != null ? opt.getFrequency() : ("RETIRED".equals(member.population()) ? "MONTHLY" : "BIMONTHLY");
         int minInst = opt != null ? Math.max(1, opt.getMinInstalments()) : 1;
-        int maxInst = opt != null ? Math.max(minInst, opt.getMaxInstalments()) : ("MONTHLY".equalsIgnoreCase(frequency) ? 36 : 18);
+        int configuredMaxInst = opt != null ? Math.max(minInst, opt.getMaxInstalments()) : ("MONTHLY".equalsIgnoreCase(frequency) ? 36 : 18);
 
-        int inst = requestedInstalments != null ? requestedInstalments : maxInst;
-        if (inst < minInst || inst > maxInst) {
+        LocalDate today = LocalDate.now(CASABLANCA);
+        boolean isPrimeBimonthly = "PRIME".equalsIgnoreCase(mode) || "BIMONTHLY".equalsIgnoreCase(frequency);
+        LocalDate firstDueDate = isPrimeBimonthly
+                ? PretQuotiteService.computeFirstPrimeDueDate(today, version)
+                : nextMonthlyDueDate(today);
+
+        // RG_BiMen_05 & RG_BiMen_06 : plafonner les échéances sur prime avant date_retraite (hors dernière prime)
+        Integer maxByRetirement = ("PRIME".equalsIgnoreCase(mode) && "ACTIVE".equals(member.population()))
+                ? PretQuotiteService.computeMaxPrimeInstalmentsBeforeRetirement(firstDueDate, member.adherent().getDate_retraite())
+                : null;
+        int effectiveMaxInst = maxByRetirement != null ? Math.min(configuredMaxInst, maxByRetirement) : configuredMaxInst;
+
+        if (effectiveMaxInst < minInst) {
+            throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "RETIREMENT_DATE_EXCEEDED",
+                    "Votre date de retraite (" + member.adherent().getDate_retraite()
+                            + ") ne permet pas d’atteindre le nombre minimal d’échéances (" + minInst
+                            + ") avant la fin d’activité (maximum autorisé hors dernière prime : " + effectiveMaxInst + ").");
+        }
+
+        int inst = requestedInstalments != null ? requestedInstalments : effectiveMaxInst;
+        if (inst < minInst || inst > effectiveMaxInst) {
             throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "INVALID_INSTALMENTS",
-                    "Le nombre d’échéances doit être compris entre " + minInst + " et " + maxInst + ".");
+                    "Le nombre d’échéances doit être compris entre " + minInst + " et " + effectiveMaxInst
+                            + (maxByRetirement != null && maxByRetirement < configuredMaxInst
+                            ? " (plafonné par votre date de retraite, hors dernière prime)" : "") + ".");
         }
 
         BigDecimal annualRate = version.getAnnualRate() != null ? version.getAnnualRate() : BigDecimal.ZERO;
         int periodsPerYear = "MONTHLY".equalsIgnoreCase(frequency) ? 12 : 6;
+        double durationYears = (double) inst / periodsPerYear;
+        double durationMonths = durationYears * 12.0;
+
+        BigDecimal[] pretCharges = computeChargesForDossier(
+                applicableCharges, grantedAmount, inst, durationYears, durationMonths, mode, member
+        );
+        BigDecimal processingFee = pretCharges[0];
+        BigDecimal insuranceAmount = pretCharges[1];
+        BigDecimal totalCharges = processingFee.add(insuranceAmount).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal netDisbursed = grantedAmount.subtract(totalCharges).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+
         double periodRate = annualRate.doubleValue() / 100.0 / periodsPerYear;
 
         BigDecimal instalmentAmt;
@@ -891,7 +1001,7 @@ public class PretFrontofficeService {
 
         List<AmortizationLineDto> schedule = new ArrayList<>();
         BigDecimal balance = grantedAmount;
-        LocalDate dueDate = nextDueDate(LocalDate.now(CASABLANCA), frequency);
+        LocalDate dueDate = firstDueDate;
         for (int i = 1; i <= inst; i++) {
             BigDecimal interest = periodRate == 0.0
                     ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
@@ -907,26 +1017,168 @@ public class PretFrontofficeService {
             }
             balance = balance.subtract(principal).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
             schedule.add(new AmortizationLineDto(i, dueDate, lineAmt, principal, interest, balance));
-            dueDate = "MONTHLY".equalsIgnoreCase(frequency) ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            LocalDate next = "MONTHLY".equalsIgnoreCase(frequency) ? dueDate.plusMonths(1) : dueDate.plusMonths(2);
+            dueDate = next.withDayOfMonth(next.lengthOfMonth());
         }
 
         LocalDate firstDue = schedule.isEmpty() ? null : schedule.get(0).dueDate();
         LocalDate lastDue = schedule.isEmpty() ? null : schedule.get(schedule.size() - 1).dueDate();
 
+        // Contrôle 3.2 : QC − Montant de l'échéance > seuil paramétré (pour précompte sur prime uniquement)
+        boolean qcApplicable = false;
+        BigDecimal currentQc = null;
+        BigDecimal qcAfterInstalment = null;
+        BigDecimal qcThreshold = null;
+        boolean qcCompliant = true;
+        String qcMessage = null;
+
+        if ("PRIME".equalsIgnoreCase(mode)) {
+            PretQuotiteService.QuotiteSnapshot qcSnap = quotiteService.computeQuotite(member.adherent(), member.population());
+            if (qcSnap.eligiblePrecomptePrime()) {
+                qcApplicable = true;
+                qcThreshold = resolveQcThreshold(version.getId());
+                if (!qcSnap.baremeFound()) {
+                    qcCompliant = false;
+                    qcMessage = "Barème des primes non configuré pour votre Échelle " + qcSnap.echelleNormalized()
+                            + " / Échelon " + qcSnap.echelonNormalized() + ".";
+                } else {
+                    currentQc = qcSnap.quotiteCessible();
+                    qcAfterInstalment = currentQc.subtract(instalmentAmt).setScale(2, RoundingMode.HALF_UP);
+                    qcCompliant = qcAfterInstalment.compareTo(qcThreshold) > 0;
+                    if (!qcCompliant) {
+                        qcMessage = String.format(Locale.FRANCE,
+                                "Quotité cessible insuffisante : après cette échéance (%.2f DH), votre QC restante (%.2f DH) doit être strictement supérieure au seuil de %.2f DH. Augmentez le nombre d’échéances ou réduisez le montant.",
+                                instalmentAmt.doubleValue(), qcAfterInstalment.doubleValue(), qcThreshold.doubleValue());
+                    }
+                }
+            }
+        }
+
         return new AmortizationPreviewResponse(
                 "PRET", grantedAmount, inst, mode, frequency, annualRate,
                 instalmentAmt, processingFee, insuranceAmount, totalCharges, netDisbursed,
-                firstDue, lastDue, schedule
+                firstDue, lastDue, schedule,
+                qcApplicable, currentQc, qcAfterInstalment, qcThreshold, qcCompliant, qcMessage, maxByRetirement
         );
     }
 
-    private LocalDate nextDueDate(LocalDate from, String frequency) {
-        LocalDate next = from.plusMonths(1).withDayOfMonth(1);
-        if ("BIMONTHLY".equalsIgnoreCase(frequency)) {
-            while (!PRIME_MONTHS.contains(String.valueOf(next.getMonthValue()))) {
-                next = next.plusMonths(1);
+    private BigDecimal[] computeChargesForDossier(
+            List<PretChargePrestation> applicableCharges,
+            BigDecimal grantedAmount,
+            int instalments,
+            double durationYears,
+            double durationMonths,
+            String repaymentMode,
+            MemberContext member
+    ) {
+        BigDecimal processingFee = BigDecimal.ZERO;
+        BigDecimal insuranceAmount = BigDecimal.ZERO;
+        for (PretChargePrestation c : applicableCharges) {
+            if (!matchesChargeConditions(c, grantedAmount, instalments, durationYears, durationMonths, repaymentMode, member)) {
+                continue;
+            }
+            BigDecimal val = BigDecimal.ZERO;
+            if (c.getRatePercent() != null && c.getRatePercent().signum() > 0) {
+                val = val.add(grantedAmount.multiply(c.getRatePercent())
+                        .divide(new BigDecimal("100"), 2, RoundingMode.HALF_UP));
+            }
+            if (c.getFixedAmount() != null && c.getFixedAmount().signum() > 0) {
+                val = val.add(c.getFixedAmount().setScale(2, RoundingMode.HALF_UP));
+            }
+            if ("ASSURANCE".equalsIgnoreCase(c.getChargeType())) {
+                insuranceAmount = insuranceAmount.add(val);
+            } else {
+                processingFee = processingFee.add(val);
             }
         }
+        return new BigDecimal[]{processingFee, insuranceAmount};
+    }
+
+    /** Évalue les conditions dynamiques d'application d'une charge (durée, montant, échéances, échelle, mode). */
+    private boolean matchesChargeConditions(
+            PretChargePrestation c,
+            BigDecimal grantedAmount,
+            int instalments,
+            double durationYears,
+            double durationMonths,
+            String repaymentMode,
+            MemberContext member
+    ) {
+        if (c.getMinCapital() != null && grantedAmount.compareTo(c.getMinCapital()) < 0) return false;
+        if (c.getMaxCapital() != null && grantedAmount.compareTo(c.getMaxCapital()) > 0) return false;
+
+        String field = c.getConditionField() != null ? c.getConditionField().trim().toUpperCase(Locale.ROOT) : "";
+        if (field.isEmpty() || "NONE".equals(field)) {
+            return true;
+        }
+
+        String op = defaultUpper(c.getConditionOperator(), "GTE");
+        String val1 = c.getConditionValue() != null ? c.getConditionValue().trim() : "";
+        String val2 = c.getConditionValueMax() != null ? c.getConditionValueMax().trim() : "";
+        if (val1.isEmpty()) return true;
+
+        if ("REPAYMENT_MODE".equals(field)) {
+            String actualMode = repaymentMode != null ? repaymentMode.trim().toUpperCase(Locale.ROOT) : "";
+            boolean eq = actualMode.equalsIgnoreCase(val1);
+            return "NEQ".equals(op) ? !eq : eq;
+        }
+
+        Double actualNum = switch (field) {
+            case "DURATION_YEARS" -> durationYears;
+            case "DURATION_MONTHS" -> durationMonths;
+            case "INSTALMENTS" -> (double) instalments;
+            case "AMOUNT" -> grantedAmount.doubleValue();
+            case "GRADE" -> member.grade() != null ? member.grade().doubleValue() : null;
+            default -> null;
+        };
+        if (actualNum == null) return false;
+
+        Double ref1 = tryParseDouble(val1);
+        if (ref1 == null) return true;
+        double eps = 0.0001;
+        return switch (op) {
+            case "BETWEEN" -> {
+                Double ref2 = tryParseDouble(val2);
+                if (ref2 == null) yield actualNum >= ref1 - eps;
+                yield actualNum >= ref1 - eps && actualNum <= ref2 + eps;
+            }
+            case "GT" -> actualNum > ref1 + eps;
+            case "GTE" -> actualNum >= ref1 - eps;
+            case "LT" -> actualNum < ref1 - eps;
+            case "LTE" -> actualNum <= ref1 + eps;
+            case "EQ" -> Math.abs(actualNum - ref1) <= eps;
+            case "NEQ" -> Math.abs(actualNum - ref1) > eps;
+            default -> true;
+        };
+    }
+
+    private Double tryParseDouble(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return Double.parseDouble(s.trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private BigDecimal resolveQcThreshold(Long versionId) {
+        return ruleRepo.findByVersionIdAndActiveTrueOrderByDisplayOrderAscIdAsc(versionId).stream()
+                .filter(r -> "QUOTITE_MIN_REMAINING".equalsIgnoreCase(r.getRuleType()))
+                .map(PretRegleEligibilite::getReferenceValue)
+                .filter(v -> v != null && !v.isBlank())
+                .findFirst()
+                .map(v -> {
+                    try {
+                        return new BigDecimal(v.trim().replace(',', '.')).setScale(2, RoundingMode.HALF_UP);
+                    } catch (NumberFormatException e) {
+                        return new BigDecimal("1500.00");
+                    }
+                })
+                .orElse(new BigDecimal("1500.00"));
+    }
+
+    private LocalDate nextMonthlyDueDate(LocalDate from) {
+        LocalDate next = from.plusMonths(1).withDayOfMonth(1);
         return next.withDayOfMonth(next.lengthOfMonth());
     }
 
@@ -976,9 +1228,33 @@ public class PretFrontofficeService {
 
     private MemberDemandeDetailDto buildMemberDemandeDetail(PretDemande d) {
         MemberDemandeSummaryDto summary = buildMemberDemandeSummary(d);
-        Map<String, PretWorkflowEtape> wfByCode = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId())
+        List<PretWorkflowEtape> allWfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+        Map<String, PretWorkflowEtape> wfByCode = allWfSteps
                 .stream()
                 .collect(Collectors.toMap(w -> defaultUpper(w.getCode(), ""), w -> w, (a, b) -> a));
+        List<WorkflowStepDto> workflowSteps = allWfSteps.stream()
+                .map(this::toWorkflowStepDto)
+                .toList();
+
+        List<PretDemandeMotifRejet> rawRejections = demandeMotifRejetRepo
+                .findByRequestIdOrderByRecordedAtUtcDescIdDesc(d.getId());
+        Map<Long, PretMotifRejet> motifsById = rawRejections.isEmpty()
+                ? Map.of()
+                : motifRejetRepo.findAllById(
+                        rawRejections.stream().map(PretDemandeMotifRejet::getReasonId).collect(Collectors.toSet())
+                ).stream().collect(Collectors.toMap(PretMotifRejet::getId, m -> m, (a, b) -> a));
+        List<DemandeRejectionDto> rejections = rawRejections.stream()
+                .map(r -> {
+                    PretMotifRejet m = motifsById.get(r.getReasonId());
+                    return new DemandeRejectionDto(
+                            r.getId(),
+                            m != null ? m.getCode() : null,
+                            m != null ? m.getLabel() : "Motif non précisé",
+                            m != null ? m.getLabelAr() : null,
+                            r.getComment(),
+                            r.getRecordedAtUtc()
+                    );
+                }).toList();
 
         Map<Long, PretPieceJustificative> piecesById = docRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(d.getVersionId())
                 .stream()
@@ -1052,7 +1328,27 @@ public class PretFrontofficeService {
                 readStringMap(d.getCustomParametersJson()),
                 docs,
                 history,
-                contractDto
+                contractDto,
+                workflowSteps,
+                rejections
+        );
+    }
+
+    private WorkflowStepDto toWorkflowStepDto(PretWorkflowEtape w) {
+        return new WorkflowStepDto(
+                w.getId(),
+                w.getCode(),
+                w.getFrontofficeLabel(),
+                w.getFrontofficeLabelAr(),
+                w.getFrontDescription(),
+                w.getFrontDescriptionAr(),
+                w.getStepOrder(),
+                w.getResponsibleRole(),
+                defaultUpper(w.getExpectedMemberAction(), "NONE"),
+                defaultUpper(w.getCondition(), "ALL"),
+                w.getBadgeKind(),
+                w.isInitialState(),
+                w.isFinalState()
         );
     }
 

@@ -30,13 +30,16 @@ public class PretEligibilityService {
 
     private final AdherentRepository adherentRepository;
     private final SituationAdherentRepository situationRepository;
+    private final PretQuotiteService quotiteService;
 
     public PretEligibilityService(
             AdherentRepository adherentRepository,
-            SituationAdherentRepository situationRepository
+            SituationAdherentRepository situationRepository,
+            PretQuotiteService quotiteService
     ) {
         this.adherentRepository = adherentRepository;
         this.situationRepository = situationRepository;
+        this.quotiteService = quotiteService;
     }
 
     public record MemberContext(
@@ -110,19 +113,19 @@ public class PretEligibilityService {
     }
 
     /**
-     * Automatically resolves the applicable amount/benefit formula from the member's logged-in profile (population + grade).
-     * Never relies on user-entered grade.
+     * Returns ALL applicable formulas matching the logged-in member's population + grade.
+     * Supports multiple formulas for the same grade (e.g. Échelle >= 12 having 100k–500k and 100k–800k).
      */
-    public ResolvedFormulaDto resolveFormula(
+    public List<ResolvedFormulaDto> resolveAllMatchingFormulas(
             PretPrestationVersion version,
             List<PretPlageMontant> ranges,
             MemberContext member
     ) {
         if (ranges == null || ranges.isEmpty()) {
-            return null;
+            return List.of();
         }
         String versionNature = defaultUpper(version.getNature(), "PRET");
-        PretPlageMontant matched = null;
+        List<ResolvedFormulaDto> matches = new ArrayList<>();
 
         for (PretPlageMontant r : ranges) {
             String pop = defaultUpper(r.getBeneficiaryType(), "ALL");
@@ -135,14 +138,43 @@ public class PretEligibilityService {
                 if (r.getMinGrade() != null && member.grade() < r.getMinGrade()) continue;
                 if (r.getMaxGrade() != null && member.grade() > r.getMaxGrade()) continue;
             }
-            matched = r;
-            break;
+            matches.add(toResolvedFormulaDto(r, versionNature));
         }
+        return matches;
+    }
 
-        if (matched == null) {
-            return null;
+    /**
+     * Automatically resolves the applicable amount/benefit formula from the member's logged-in profile (population + grade).
+     * Never relies on user-entered grade.
+     */
+    public ResolvedFormulaDto resolveFormula(
+            PretPrestationVersion version,
+            List<PretPlageMontant> ranges,
+            MemberContext member
+    ) {
+        List<ResolvedFormulaDto> all = resolveAllMatchingFormulas(version, ranges, member);
+        return all.isEmpty() ? null : all.get(0);
+    }
+
+    public ResolvedFormulaDto resolveFormulaById(
+            PretPrestationVersion version,
+            List<PretPlageMontant> ranges,
+            MemberContext member,
+            Long requestedRangeId
+    ) {
+        List<ResolvedFormulaDto> all = resolveAllMatchingFormulas(version, ranges, member);
+        if (all.isEmpty()) return null;
+        if (requestedRangeId != null) {
+            return all.stream()
+                    .filter(f -> requestedRangeId.equals(f.rangeId()))
+                    .findFirst()
+                    .orElseThrow(() -> new PretFrontofficeException(HttpStatus.BAD_REQUEST, "FORMULA_NOT_ELIGIBLE",
+                            "La formule sélectionnée ne correspond pas à votre échelle ou statut."));
         }
+        return all.get(0);
+    }
 
+    private ResolvedFormulaDto toResolvedFormulaDto(PretPlageMontant matched, String versionNature) {
         String benefitKind = "DON".equals(versionNature)
                 ? "DON"
                 : "PRET".equals(versionNature)
@@ -286,7 +318,14 @@ public class PretEligibilityService {
         Adherent a = member.adherent();
         SituationAdherent sit = member.situation();
         String type = defaultUpper(rule.getRuleType(), "");
+        String op = defaultUpper(rule.getOperator(), "GTE");
         String ref = rule.getReferenceValue() != null ? rule.getReferenceValue().trim() : "";
+        String field = rule.getAdherentField() != null ? rule.getAdherentField().trim().toUpperCase(Locale.ROOT) : "";
+
+        // Dynamic field-based rule (either explicit CUSTOM_ADHERENT_FIELD or any rule with champ_adherent configured)
+        if ("CUSTOM_ADHERENT_FIELD".equals(type) || (!field.isEmpty() && !isBuiltInComputedRule(type))) {
+            return evaluateDynamicFieldRule(field, op, ref, member, today);
+        }
 
         return switch (type) {
             case "MEMBER_STATUS_REGULAR" -> {
@@ -296,6 +335,7 @@ public class PretEligibilityService {
                 boolean popMatches = true;
                 if ("ACTIVE".equalsIgnoreCase(ref)) popMatches = "ACTIVE".equals(member.population());
                 else if ("RETIRED".equalsIgnoreCase(ref)) popMatches = "RETIRED".equals(member.population());
+                if ("NEQ".equals(op)) popMatches = !popMatches;
 
                 boolean ok = notDouanes && hasAccess && posDroit && popMatches;
                 String val = "statut=" + member.population()
@@ -346,7 +386,7 @@ public class PretEligibilityService {
                 yield new RuleCheck(ok, val);
             }
             case "SENIORITY_MIN_YEARS" -> {
-                int requiredYears = parseIntOr(ref, 0);
+                double requiredYears = parseDoubleOr(ref, 0);
                 LocalDate baseDate = a.getDate_adhesion() != null
                         ? a.getDate_adhesion()
                         : (a.getDate_recrutement() != null ? a.getDate_recrutement() : a.getDate_entree());
@@ -354,7 +394,9 @@ public class PretEligibilityService {
                     yield new RuleCheck(false, "Date d’adhésion non renseignée");
                 }
                 int years = Period.between(baseDate, today).getYears();
-                yield new RuleCheck(years >= requiredYears, years + " ans (requis >= " + requiredYears + ")");
+                String effectiveOp = isNumericOp(op) ? op : "GTE";
+                boolean ok = compareNumbers(years, requiredYears, effectiveOp);
+                yield new RuleCheck(ok, years + " ans (attendu " + operatorSymbol(effectiveOp) + " " + ref + ")");
             }
             case "VERIFIED_RIB_REQUIRED" -> {
                 if ("false".equalsIgnoreCase(ref)) yield new RuleCheck(true, "Optionnel");
@@ -393,17 +435,20 @@ public class PretEligibilityService {
                 }
                 int elapsedMonths = Period.between(lastDate.get(), today).getYears() * 12
                         + Period.between(lastDate.get(), today).getMonths();
-                boolean ok = elapsedMonths >= cooldownYears * 12;
-                yield new RuleCheck(ok, elapsedMonths + " mois écoulés (requis >= " + (cooldownYears * 12) + ")");
+                String effectiveOp = isNumericOp(op) ? op : "GTE";
+                boolean ok = compareNumbers(elapsedMonths, cooldownYears * 12.0, effectiveOp);
+                yield new RuleCheck(ok, elapsedMonths + " mois écoulés (attendu " + operatorSymbol(effectiveOp) + " " + (cooldownYears * 12) + ")");
             }
             case "MAX_AGE_AT_MATURITY" -> {
-                int maxAge = parseIntOr(ref, 73);
+                double maxAge = parseDoubleOr(ref, 73);
                 if (a.getDate_naissance() == null) {
                     yield new RuleCheck(true, "Date de naissance non renseignée");
                 }
                 int currentAge = Period.between(a.getDate_naissance(), today).getYears();
                 int maturityAge = currentAge + (requestedDurationYears != null ? requestedDurationYears : 0);
-                yield new RuleCheck(maturityAge <= maxAge, maturityAge + " ans (limite " + maxAge + " ans)");
+                String effectiveOp = isNumericOp(op) ? op : "LTE";
+                boolean ok = compareNumbers(maturityAge, maxAge, effectiveOp);
+                yield new RuleCheck(ok, maturityAge + " ans (attendu " + operatorSymbol(effectiveOp) + " " + ref + " ans)");
             }
             case "NON_CUMUL_PRESTATIONS" -> {
                 if ("LOGEMENT".equalsIgnoreCase(ref)) {
@@ -424,13 +469,15 @@ public class PretEligibilityService {
             }
             case "GENDER_REQUIRED" -> {
                 String g = a.getGenre() != null ? a.getGenre().trim().toUpperCase(Locale.ROOT) : "";
-                boolean ok = !ref.isEmpty() && g.startsWith(ref.toUpperCase(Locale.ROOT));
-                yield new RuleCheck(ok, g.isEmpty() ? "Non renseigné" : g);
+                String effectiveOp = "NEQ".equals(op) || "IN".equals(op) || "NOT_IN".equals(op) ? op : "EQ";
+                boolean ok = compareTextPrefixOrList(g, ref, effectiveOp);
+                yield new RuleCheck(ok, (g.isEmpty() ? "Non renseigné" : g) + " (" + operatorSymbol(effectiveOp) + " " + ref + ")");
             }
             case "MARITAL_STATUS_REQUIRED" -> {
                 String sf = a.getSituation_famille() != null ? a.getSituation_famille().trim().toUpperCase(Locale.ROOT) : "";
-                boolean ok = !ref.isEmpty() && sf.startsWith(ref.toUpperCase(Locale.ROOT));
-                yield new RuleCheck(ok, sf.isEmpty() ? "Non renseignée" : sf);
+                String effectiveOp = "NEQ".equals(op) || "IN".equals(op) || "NOT_IN".equals(op) ? op : "EQ";
+                boolean ok = compareTextPrefixOrList(sf, ref, effectiveOp);
+                yield new RuleCheck(ok, (sf.isEmpty() ? "Non renseignée" : sf) + " (" + operatorSymbol(effectiveOp) + " " + ref + ")");
             }
             case "FAMILY_DATA_REQUIRED" -> {
                 int enfants = sit != null && sit.getNbrEnfants() != null ? sit.getNbrEnfants() : 0;
@@ -457,10 +504,230 @@ public class PretEligibilityService {
                     default -> new RuleCheck(true, "OK (" + ref + ")");
                 };
             }
-            case "QUOTITE_MIN_REMAINING", "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE" ->
-                // Verified at simulation / step / submission level or external payroll feed
+            case "QUOTITE_MIN_REMAINING" -> {
+                PretQuotiteService.QuotiteSnapshot qcSnap = quotiteService.computeQuotite(a, member.population());
+                if (!qcSnap.eligiblePrecomptePrime()) {
+                    yield new RuleCheck(true, "Non soumis au précompte sur prime");
+                }
+                if (!qcSnap.baremeFound()) {
+                    yield new RuleCheck(false,
+                            "Barème de prime non configuré pour Échelle " + qcSnap.echelleNormalized()
+                                    + " / Échelon " + qcSnap.echelonNormalized());
+                }
+                double threshold = parseDoubleOr(ref, 1500.0);
+                double qcVal = qcSnap.quotiteCessible().doubleValue();
+                // Contrôle 3.1 : QC > seuil paramétré (strictement supérieur)
+                boolean ok = qcVal > threshold + 0.0001;
+                String examined = String.format(Locale.US, "QC = %.2f DH (Prime %.2f − En cours %.2f) ; seuil > %.2f DH",
+                        qcVal, qcSnap.montantPrime().doubleValue(), qcSnap.totalEcheancesEnCours().doubleValue(), threshold);
+                yield new RuleCheck(ok, examined);
+            }
+            case "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE" ->
+                // Verified at step / submission level
                     new RuleCheck(true, "Contrôlé lors de la demande");
             default -> new RuleCheck(true, "OK");
+        };
+    }
+
+    private boolean isBuiltInComputedRule(String type) {
+        return Set.of(
+                "MEMBER_STATUS_REGULAR", "FINANCIAL_SITUATION_REGULAR", "SENIORITY_MIN_YEARS",
+                "VERIFIED_RIB_REQUIRED", "CONTACT_COMPLETE", "NO_ACTIVE_REQUEST",
+                "MAX_CAREER_BENEFITS", "COOLDOWN_YEARS", "MAX_AGE_AT_MATURITY",
+                "NON_CUMUL_PRESTATIONS", "GENDER_REQUIRED", "MARITAL_STATUS_REQUIRED",
+                "FAMILY_DATA_REQUIRED", "BENEFIT_FREQUENCY", "QUOTITE_MIN_REMAINING",
+                "NOTARY_RIB_REQUIRED", "ELIGIBLE_PROVINCE"
+        ).contains(type);
+    }
+
+    /** Generic parametric evaluator for ANY curated Adherent / SituationAdherent attribute + French operator. */
+    private RuleCheck evaluateDynamicFieldRule(
+            String fieldKey,
+            String operator,
+            String ref,
+            MemberContext member,
+            LocalDate today
+    ) {
+        if (fieldKey == null || fieldKey.isBlank()) {
+            return new RuleCheck(true, "Champ Adhérent non spécifié");
+        }
+        Adherent a = member.adherent();
+        SituationAdherent sit = member.situation();
+        String op = defaultUpper(operator, "EQ");
+
+        Object actual = extractDynamicFieldValue(fieldKey, a, sit, member, today);
+        String actualDisplay = actual == null ? "Non renseigné" : String.valueOf(actual);
+
+        // Existence operators work on any type
+        if ("NOT_EMPTY".equals(op) || "EXISTS".equals(op)) {
+            boolean ok = actual != null && !String.valueOf(actual).trim().isEmpty();
+            return new RuleCheck(ok, actualDisplay + (ok ? " (renseigné)" : " (manquant)"));
+        }
+        if ("EMPTY".equals(op)) {
+            boolean ok = actual == null || String.valueOf(actual).trim().isEmpty();
+            return new RuleCheck(ok, actualDisplay);
+        }
+
+        // Boolean comparison
+        if (actual instanceof Boolean bVal) {
+            boolean expected = "true".equalsIgnoreCase(ref) || "1".equals(ref) || "oui".equalsIgnoreCase(ref);
+            boolean ok = "NEQ".equals(op) ? (bVal != expected) : (bVal == expected);
+            return new RuleCheck(ok, (bVal ? "Oui" : "Non") + " (" + operatorSymbol(op) + " " + (expected ? "Oui" : "Non") + ")");
+        }
+
+        // Numeric comparison
+        if (actual instanceof Number nVal) {
+            double actualNum = nVal.doubleValue();
+            if ("IN".equals(op) || "NOT_IN".equals(op)) {
+                boolean matched = Arrays.stream(ref.split(","))
+                        .map(String::trim)
+                        .filter(s -> !s.isEmpty())
+                        .anyMatch(s -> Math.abs(actualNum - parseDoubleOr(s, Double.NaN)) < 0.0001);
+                boolean ok = "IN".equals(op) ? matched : !matched;
+                return new RuleCheck(ok, actualDisplay + " (" + operatorSymbol(op) + " [" + ref + "])");
+            }
+            double refNum = parseDoubleOr(ref, 0.0);
+            boolean ok = compareNumbers(actualNum, refNum, isNumericOp(op) ? op : "EQ");
+            return new RuleCheck(ok, actualDisplay + " (" + operatorSymbol(op) + " " + ref + ")");
+        }
+
+        // Text / Enum comparison (handles null gracefully)
+        String actualStr = actual == null ? "" : String.valueOf(actual).trim();
+        if ("CONTAINS".equals(op)) {
+            boolean ok = !ref.isEmpty() && actualStr.toLowerCase(Locale.ROOT).contains(ref.toLowerCase(Locale.ROOT));
+            return new RuleCheck(ok, actualDisplay + " (contient « " + ref + " »)");
+        }
+        if ("IN".equals(op) || "NOT_IN".equals(op)) {
+            boolean inList = Arrays.stream(ref.split(","))
+                    .map(String::trim)
+                    .filter(s -> !s.isEmpty())
+                    .anyMatch(token -> token.equalsIgnoreCase(actualStr));
+            boolean ok = "IN".equals(op) ? inList : !inList;
+            return new RuleCheck(ok, actualDisplay + " (" + operatorSymbol(op) + " [" + ref + "])");
+        }
+        if ("NEQ".equals(op)) {
+            boolean ok = !actualStr.equalsIgnoreCase(ref);
+            return new RuleCheck(ok, actualDisplay + " (≠ " + ref + ")");
+        }
+        // Numeric comparison attempted on numeric string (e.g. echelle stored as String)
+        if (isNumericOp(op) && !"EQ".equals(op) && !"NEQ".equals(op)) {
+            Double parsedActual = tryParseDouble(actualStr);
+            Double parsedRef = tryParseDouble(ref);
+            if (parsedActual != null && parsedRef != null) {
+                boolean ok = compareNumbers(parsedActual, parsedRef, op);
+                return new RuleCheck(ok, actualDisplay + " (" + operatorSymbol(op) + " " + ref + ")");
+            }
+            return new RuleCheck(false, actualDisplay + " (valeur numérique attendue)");
+        }
+        boolean ok = actualStr.equalsIgnoreCase(ref);
+        return new RuleCheck(ok, actualDisplay + " (= " + ref + ")");
+    }
+
+    private Object extractDynamicFieldValue(
+            String fieldKey,
+            Adherent a,
+            SituationAdherent sit,
+            MemberContext member,
+            LocalDate today
+    ) {
+        return switch (fieldKey) {
+            case "ADHERENT.POPULATION" -> member.population();
+            case "ADHERENT.DIRECTION" -> a.getDirection();
+            case "ADHERENT.SERVICE" -> a.getService();
+            case "ADHERENT.FONCTION" -> a.getFonction();
+            case "ADHERENT.ECHELLE" -> member.grade();
+            case "ADHERENT.ECHELON" -> tryParseDouble(a.getEchelon());
+            case "ADHERENT.AGE" -> a.getDate_naissance() != null
+                    ? Period.between(a.getDate_naissance(), today).getYears()
+                    : null;
+            case "ADHERENT.ANCIENNETE_ANNEES" -> {
+                LocalDate base = a.getDate_adhesion() != null
+                        ? a.getDate_adhesion()
+                        : (a.getDate_recrutement() != null ? a.getDate_recrutement() : a.getDate_entree());
+                yield base != null ? Period.between(base, today).getYears() : null;
+            }
+            case "ADHERENT.GENRE" -> a.getGenre();
+            case "ADHERENT.SITUATION_FAMILLE" -> a.getSituation_famille();
+            case "ADHERENT.DROIT_ACCES" -> a.getADroitAaccesAprestation() == null || Boolean.TRUE.equals(a.getADroitAaccesAprestation());
+            case "ADHERENT.RIB" -> a.getRib();
+            case "ADHERENT.STATUT_RIB" -> a.getStatut_rib();
+            case "ADHERENT.EMAIL" -> a.getEmail();
+            case "ADHERENT.GSM" -> a.getGsm();
+            case "ADHERENT.ADRESSE" -> a.getAdresse();
+            case "ADHERENT.CODE_RESIDENCE" -> a.getCode_residence();
+            case "ADHERENT.CATEGORIE_POSITION" -> a.getCategorie_position();
+            case "ADHERENT.TYPE_RECRUTEMENT" -> a.getType_recrutement();
+            case "SITUATION.NBR_ENFANTS" -> sit != null && sit.getNbrEnfants() != null ? sit.getNbrEnfants() : 0;
+            case "SITUATION.IMPAYES_COTISATION" -> sit != null ? sit.getImpayesCotisation() : 0.0;
+            case "SITUATION.IMPAYES_PRETS_PRIME" -> sit != null ? sit.getImpayesPretsSurPrime() : 0.0;
+            case "SITUATION.IMPAYES_PRET_SALAIRE" -> sit != null ? sit.getImpayesPretSurSalaire() : 0.0;
+            case "SITUATION.RELEVE" -> sit != null ? sit.getReleve() : 0.0;
+            case "SITUATION.RESTE_KARIA" -> sit != null ? sit.getResteKaria() : 0.0;
+            case "SITUATION.BENEF_PRESTATION_LOGEMENT" -> sit != null && Boolean.TRUE.equals(sit.getBeneficiairePrestationLogement());
+            case "SITUATION.BENEF_PRET_LOGEMENT" -> sit != null && Boolean.TRUE.equals(sit.getBeneficiairePretLogement());
+            case "SITUATION.BENEF_PROJET_LOGEMENT" -> sit != null && Boolean.TRUE.equals(sit.getBeneficiaireProjetLogement());
+            case "SITUATION.BENEF_RISTOURNE" -> sit != null && Boolean.TRUE.equals(sit.getBeneficiaireRistourne());
+            default -> null;
+        };
+    }
+
+    private boolean isNumericOp(String op) {
+        return Set.of("EQ", "NEQ", "GTE", "LTE", "GT", "LT").contains(op);
+    }
+
+    private boolean compareNumbers(double actual, double expected, String op) {
+        return switch (op) {
+            case "EQ" -> Math.abs(actual - expected) < 0.0001;
+            case "NEQ" -> Math.abs(actual - expected) >= 0.0001;
+            case "GTE" -> actual >= expected - 0.0001;
+            case "LTE" -> actual <= expected + 0.0001;
+            case "GT" -> actual > expected + 0.0001;
+            case "LT" -> actual < expected - 0.0001;
+            default -> actual >= expected - 0.0001;
+        };
+    }
+
+    private boolean compareTextPrefixOrList(String actualUpper, String ref, String op) {
+        if (ref == null || ref.isBlank()) return true;
+        if ("IN".equals(op) || "NOT_IN".equals(op)) {
+            boolean found = Arrays.stream(ref.split(","))
+                    .map(s -> s.trim().toUpperCase(Locale.ROOT))
+                    .filter(s -> !s.isEmpty())
+                    .anyMatch(actualUpper::startsWith);
+            return "IN".equals(op) ? found : !found;
+        }
+        boolean matches = actualUpper.startsWith(ref.trim().toUpperCase(Locale.ROOT));
+        return "NEQ".equals(op) ? !matches : matches;
+    }
+
+    private double parseDoubleOr(String s, double fallback) {
+        Double v = tryParseDouble(s);
+        return v != null ? v : fallback;
+    }
+
+    private Double tryParseDouble(String s) {
+        if (s == null || s.isBlank()) return null;
+        try {
+            return Double.parseDouble(s.trim().replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    private String operatorSymbol(String op) {
+        return switch (defaultUpper(op, "EQ")) {
+            case "EQ" -> "=";
+            case "NEQ" -> "≠";
+            case "GTE" -> "≥";
+            case "LTE" -> "≤";
+            case "GT" -> ">";
+            case "LT" -> "<";
+            case "IN" -> "parmi";
+            case "NOT_IN" -> "exclu de";
+            case "CONTAINS" -> "contient";
+            case "NOT_EMPTY", "EXISTS" -> "non vide";
+            case "EMPTY" -> "vide";
+            default -> op;
         };
     }
 

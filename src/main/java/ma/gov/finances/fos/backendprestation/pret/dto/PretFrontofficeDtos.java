@@ -124,7 +124,8 @@ public final class PretFrontofficeDtos {
             String frequency,
             Integer minGrade,
             Integer maxGrade,
-            BigDecimal amountCap
+            BigDecimal amountCap,
+            Long rangeId
     ) {}
 
     public record ChargeDto(
@@ -138,7 +139,11 @@ public final class PretFrontofficeDtos {
             String beneficiaryType,
             String description,
             String descriptionAr,
-            boolean toConfirm
+            boolean toConfirm,
+            String conditionField,
+            String conditionOperator,
+            String conditionValue,
+            String conditionValueMax
     ) {}
 
     public record CustomParamDto(
@@ -189,6 +194,22 @@ public final class PretFrontofficeDtos {
             String condition
     ) {}
 
+    public record WorkflowStepDto(
+            Long id,
+            String code,
+            String frontofficeLabel,
+            String frontofficeLabelAr,
+            String frontDescription,
+            String frontDescriptionAr,
+            Integer stepOrder,
+            String responsibleRole,
+            String expectedMemberAction,
+            String condition,
+            String badgeKind,
+            boolean initialState,
+            boolean finalState
+    ) {}
+
     public record CatalogDetailDto(
             CatalogPrestationDto prestation,
             MemberProfileDto memberProfile,
@@ -200,13 +221,17 @@ public final class PretFrontofficeDtos {
             List<RequiredDocDto> requiredDocuments,
             List<WizardStepDto> frontSteps,
             boolean allowWithdrawal,
-            List<String> withdrawalStatuses
+            List<String> withdrawalStatuses,
+            String notaryRibPhase,
+            List<ResolvedFormulaDto> matchingFormulas,
+            List<WorkflowStepDto> workflowSteps
     ) {}
 
     // ===== AMORTIZATION PREVIEW =====
 
     public record AmortizationPreviewRequest(
             @NotNull Long versionId,
+            Long rangeId,
             BigDecimal requestedAmount,
             BigDecimal declaredBaseAmount,
             Integer instalments,
@@ -236,7 +261,14 @@ public final class PretFrontofficeDtos {
             BigDecimal netDisbursed,
             LocalDate firstDueDate,
             LocalDate lastDueDate,
-            List<AmortizationLineDto> schedule
+            List<AmortizationLineDto> schedule,
+            boolean qcApplicable,
+            BigDecimal currentQc,
+            BigDecimal qcAfterInstalment,
+            BigDecimal qcThreshold,
+            boolean qcCompliant,
+            String qcMessage,
+            Integer maxInstalmentsByRetirement
     ) {}
 
     // ===== FILE UPLOAD =====
@@ -264,6 +296,7 @@ public final class PretFrontofficeDtos {
 
     public record SubmitDemandeRequest(
             @NotNull Long versionId,
+            Long rangeId,
             BigDecimal requestedAmount,
             BigDecimal declaredBaseAmount,
             Integer instalments,
@@ -275,6 +308,7 @@ public final class PretFrontofficeDtos {
             String notaryPhone,
             String notaryAddress,
             String notaryRib,
+            Long notaryDocumentFileId,
             Map<String, String> customParameters,
             List<ConsentSubmissionItem> consents,
             List<UploadedDocLink> uploadedDocuments
@@ -356,6 +390,15 @@ public final class PretFrontofficeDtos {
             List<DemandeScheduleLineDto> schedule
     ) {}
 
+    public record DemandeRejectionDto(
+            Long id,
+            String reasonCode,
+            String reasonLabel,
+            String reasonLabelAr,
+            String comment,
+            LocalDateTime recordedAtUtc
+    ) {}
+
     public record MemberDemandeDetailDto(
             MemberDemandeSummaryDto summary,
             String ribSnapshot,
@@ -369,7 +412,9 @@ public final class PretFrontofficeDtos {
             Map<String, String> customParameters,
             List<DemandeDocumentItemDto> documents,
             List<DemandeHistoryItemDto> history,
-            DemandeContractDto contract
+            DemandeContractDto contract,
+            List<WorkflowStepDto> workflowSteps,
+            List<DemandeRejectionDto> rejections
     ) {}
 
     public record WithdrawDemandeRequest(
