@@ -61,6 +61,8 @@ public class PretFrontofficeService {
     private final PretContratRepository contratRepo;
     private final PretEcheancierRepository echeancierRepo;
     private final PretEcheanceRepository echeanceRepo;
+    private final PretDemandeMotifRejetRepository demandeMotifRejetRepo;
+    private final PretMotifRejetRepository motifRejetRepo;
     private final ObjectMapper mapper;
 
     public PretFrontofficeService(
@@ -86,6 +88,8 @@ public class PretFrontofficeService {
             PretContratRepository contratRepo,
             PretEcheancierRepository echeancierRepo,
             PretEcheanceRepository echeanceRepo,
+            PretDemandeMotifRejetRepository demandeMotifRejetRepo,
+            PretMotifRejetRepository motifRejetRepo,
             ObjectMapper mapper
     ) {
         this.eligibilityService = eligibilityService;
@@ -110,6 +114,8 @@ public class PretFrontofficeService {
         this.contratRepo = contratRepo;
         this.echeancierRepo = echeancierRepo;
         this.echeanceRepo = echeanceRepo;
+        this.demandeMotifRejetRepo = demandeMotifRejetRepo;
+        this.motifRejetRepo = motifRejetRepo;
         this.mapper = mapper;
     }
 
@@ -237,6 +243,12 @@ public class PretFrontofficeService {
                         s.isMandatory(), s.getStepOrder(), s.getCondition()
                 )).toList();
 
+        List<WorkflowStepDto> workflowSteps = workflowRepo
+                .findByVersionIdOrderByStepOrderAscIdAsc(versionId).stream()
+                .filter(w -> eligibilityService.matchesApplicability(w.getCondition(), member.population(), benefitKind))
+                .map(this::toWorkflowStepDto)
+                .toList();
+
         return new CatalogDetailDto(
                 summary,
                 member.profileDto(),
@@ -250,7 +262,8 @@ public class PretFrontofficeService {
                 version.isAllowWithdrawal(),
                 parseCsv(version.getWithdrawalStatuses()),
                 defaultUpper(version.getNotaryRibPhase(), "NONE"),
-                matchingFormulas
+                matchingFormulas,
+                workflowSteps
         );
     }
 
@@ -1215,9 +1228,33 @@ public class PretFrontofficeService {
 
     private MemberDemandeDetailDto buildMemberDemandeDetail(PretDemande d) {
         MemberDemandeSummaryDto summary = buildMemberDemandeSummary(d);
-        Map<String, PretWorkflowEtape> wfByCode = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId())
+        List<PretWorkflowEtape> allWfSteps = workflowRepo.findByVersionIdOrderByStepOrderAscIdAsc(d.getVersionId());
+        Map<String, PretWorkflowEtape> wfByCode = allWfSteps
                 .stream()
                 .collect(Collectors.toMap(w -> defaultUpper(w.getCode(), ""), w -> w, (a, b) -> a));
+        List<WorkflowStepDto> workflowSteps = allWfSteps.stream()
+                .map(this::toWorkflowStepDto)
+                .toList();
+
+        List<PretDemandeMotifRejet> rawRejections = demandeMotifRejetRepo
+                .findByRequestIdOrderByRecordedAtUtcDescIdDesc(d.getId());
+        Map<Long, PretMotifRejet> motifsById = rawRejections.isEmpty()
+                ? Map.of()
+                : motifRejetRepo.findAllById(
+                        rawRejections.stream().map(PretDemandeMotifRejet::getReasonId).collect(Collectors.toSet())
+                ).stream().collect(Collectors.toMap(PretMotifRejet::getId, m -> m, (a, b) -> a));
+        List<DemandeRejectionDto> rejections = rawRejections.stream()
+                .map(r -> {
+                    PretMotifRejet m = motifsById.get(r.getReasonId());
+                    return new DemandeRejectionDto(
+                            r.getId(),
+                            m != null ? m.getCode() : null,
+                            m != null ? m.getLabel() : "Motif non précisé",
+                            m != null ? m.getLabelAr() : null,
+                            r.getComment(),
+                            r.getRecordedAtUtc()
+                    );
+                }).toList();
 
         Map<Long, PretPieceJustificative> piecesById = docRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(d.getVersionId())
                 .stream()
@@ -1291,7 +1328,27 @@ public class PretFrontofficeService {
                 readStringMap(d.getCustomParametersJson()),
                 docs,
                 history,
-                contractDto
+                contractDto,
+                workflowSteps,
+                rejections
+        );
+    }
+
+    private WorkflowStepDto toWorkflowStepDto(PretWorkflowEtape w) {
+        return new WorkflowStepDto(
+                w.getId(),
+                w.getCode(),
+                w.getFrontofficeLabel(),
+                w.getFrontofficeLabelAr(),
+                w.getFrontDescription(),
+                w.getFrontDescriptionAr(),
+                w.getStepOrder(),
+                w.getResponsibleRole(),
+                defaultUpper(w.getExpectedMemberAction(), "NONE"),
+                defaultUpper(w.getCondition(), "ALL"),
+                w.getBadgeKind(),
+                w.isInitialState(),
+                w.isFinalState()
         );
     }
 

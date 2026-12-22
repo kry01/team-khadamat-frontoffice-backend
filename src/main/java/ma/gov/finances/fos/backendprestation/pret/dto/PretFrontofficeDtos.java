@@ -194,6 +194,22 @@ public final class PretFrontofficeDtos {
             String condition
     ) {}
 
+    public record WorkflowStepDto(
+            Long id,
+            String code,
+            String frontofficeLabel,
+            String frontofficeLabelAr,
+            String frontDescription,
+            String frontDescriptionAr,
+            Integer stepOrder,
+            String responsibleRole,
+            String expectedMemberAction,
+            String condition,
+            String badgeKind,
+            boolean initialState,
+            boolean finalState
+    ) {}
+
     public record CatalogDetailDto(
             CatalogPrestationDto prestation,
             MemberProfileDto memberProfile,
@@ -207,7 +223,8 @@ public final class PretFrontofficeDtos {
             boolean allowWithdrawal,
             List<String> withdrawalStatuses,
             String notaryRibPhase,
-            List<ResolvedFormulaDto> matchingFormulas
+            List<ResolvedFormulaDto> matchingFormulas,
+            List<WorkflowStepDto> workflowSteps
     ) {}
 
     // ===== AMORTIZATION PREVIEW =====
@@ -373,6 +390,15 @@ public final class PretFrontofficeDtos {
             List<DemandeScheduleLineDto> schedule
     ) {}
 
+    public record DemandeRejectionDto(
+            Long id,
+            String reasonCode,
+            String reasonLabel,
+            String reasonLabelAr,
+            String comment,
+            LocalDateTime recordedAtUtc
+    ) {}
+
     public record MemberDemandeDetailDto(
             MemberDemandeSummaryDto summary,
             String ribSnapshot,
@@ -386,7 +412,9 @@ public final class PretFrontofficeDtos {
             Map<String, String> customParameters,
             List<DemandeDocumentItemDto> documents,
             List<DemandeHistoryItemDto> history,
-            DemandeContractDto contract
+            DemandeContractDto contract,
+            List<WorkflowStepDto> workflowSteps,
+            List<DemandeRejectionDto> rejections
     ) {}
 
     public record WithdrawDemandeRequest(
