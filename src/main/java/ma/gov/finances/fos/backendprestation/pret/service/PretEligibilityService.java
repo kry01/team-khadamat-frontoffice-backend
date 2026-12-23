@@ -14,6 +14,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDate;
 import java.time.Period;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 /**
@@ -24,6 +25,7 @@ import java.util.*;
 public class PretEligibilityService {
 
     private static final ZoneId CASABLANCA = ZoneId.of("Africa/Casablanca");
+    private static final DateTimeFormatter DATE_FR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final Set<String> NON_COUNTING_STATUSES = Set.of(
             "BROUILLON", "REJETE", "REJETE_METIER", "CONFIRMATION_REJETEE", "DESISTE", "ANNULE"
     );
@@ -220,24 +222,26 @@ public class PretEligibilityService {
 
         // 1. Campaign date window check
         if (version.getStartDate() != null && today.isBefore(version.getStartDate())) {
-            String fr = "La campagne ouvrira le " + version.getStartDate() + ".";
-            String ar = "ستفتح الحملة بتاريخ " + version.getStartDate() + ".";
+            String startFmt = version.getStartDate().format(DATE_FR);
+            String fr = "La campagne ouvrira le " + startFmt + ".";
+            String ar = "ستفتح الحملة بتاريخ " + startFmt + ".";
             blockingFr.add(fr);
             blockingAr.add(ar);
             evaluations.add(new EligibilityRuleEvalDto(
                     null, "CAMPAIGN_WINDOW", "CAMPAIGN_WINDOW",
                     "Période d’ouverture de la campagne", "فترة فتح الحملة",
-                    false, "BLOQUANT", today.toString(), fr, ar
+                    false, "BLOQUANT", today.format(DATE_FR), fr, ar
             ));
         } else if (version.getEndDate() != null && today.isAfter(version.getEndDate())) {
-            String fr = "La campagne est clôturée depuis le " + version.getEndDate() + ".";
-            String ar = "انتهت الحملة بتاريخ " + version.getEndDate() + ".";
+            String endFmt = version.getEndDate().format(DATE_FR);
+            String fr = "La campagne est clôturée depuis le " + endFmt + ".";
+            String ar = "انتهت الحملة بتاريخ " + endFmt + ".";
             blockingFr.add(fr);
             blockingAr.add(ar);
             evaluations.add(new EligibilityRuleEvalDto(
                     null, "CAMPAIGN_WINDOW", "CAMPAIGN_WINDOW",
                     "Période d’ouverture de la campagne", "فترة فتح الحملة",
-                    false, "BLOQUANT", today.toString(), fr, ar
+                    false, "BLOQUANT", today.format(DATE_FR), fr, ar
             ));
         }
 
@@ -386,9 +390,7 @@ public class PretEligibilityService {
             }
             case "SENIORITY_MIN_YEARS" -> {
                 double requiredYears = parseDoubleOr(ref, 0);
-                LocalDate baseDate = a.getDate_adhesion() != null
-                        ? a.getDate_adhesion()
-                        : (a.getDate_recrutement() != null ? a.getDate_recrutement() : a.getDate_entree());
+                LocalDate baseDate = a.getDate_adhesion();
                 if (baseDate == null) {
                     yield new RuleCheck(false, "Date d’adhésion non renseignée");
                 }
@@ -637,9 +639,7 @@ public class PretEligibilityService {
                     ? Period.between(a.getDate_naissance(), today).getYears()
                     : null;
             case "ADHERENT.ANCIENNETE_ANNEES" -> {
-                LocalDate base = a.getDate_adhesion() != null
-                        ? a.getDate_adhesion()
-                        : (a.getDate_recrutement() != null ? a.getDate_recrutement() : a.getDate_entree());
+                LocalDate base = a.getDate_adhesion();
                 yield base != null ? Period.between(base, today).getYears() : null;
             }
             case "ADHERENT.GENRE" -> a.getGenre();
