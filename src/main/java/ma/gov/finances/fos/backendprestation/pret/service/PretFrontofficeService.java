@@ -374,7 +374,7 @@ public class PretFrontofficeService {
     @Transactional
     public MemberDemandeDetailDto submitDemande(Integer matricule, SubmitDemandeRequest req) {
         MemberContext member = eligibilityService.loadMemberContext(matricule);
-        PretPrestationVersion version = versionRepo.findByIdAndStatus(req.versionId(), "PUBLIEE")
+        PretPrestationVersion version = versionRepo.findByIdAndStatusForUpdate(req.versionId(), "PUBLIEE")
                 .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "VERSION_NOT_PUBLISHED",
                         "Cette prestation n’est pas ouverte à la demande."));
         PretPrestation prestation = prestationRepo.findById(version.getPrestationId())
@@ -422,8 +422,10 @@ public class PretFrontofficeService {
         List<PretRegleEligibilite> activeRules = ruleRepo
                 .findByVersionIdAndActiveTrueOrderByDisplayOrderAscIdAsc(version.getId());
 
+        List<PretDemande> versionRequests = demandeRepo.findByVersionId(version.getId());
         EligibilityResultDto eligibility = eligibilityService.evaluateEligibility(
-                version, ranges, formula, member, activeRules, samePrestationReqs, allMemberReqs, finalStates, durationYears
+                version, ranges, formula, member, activeRules, samePrestationReqs, allMemberReqs, finalStates,
+                durationYears, versionRequests, grantedAmount
         );
         if (!eligibility.eligible()) {
             throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "NOT_ELIGIBLE",
@@ -531,7 +533,9 @@ public class PretFrontofficeService {
 
         PretDemande demande = new PretDemande();
         demande.setMemberId(member.adherent().getId());
+        demande.setMatricule(member.adherent().getMatricule());
         demande.setVersionId(version.getId());
+        demande.setRangeId(formula.rangeId());
         demande.setRibSnapshot(cleanRib(member.adherent().getRib()));
         demande.setGradeSnapshot(member.grade());
         demande.setMemberSnapshotJson(buildMemberSnapshotJson(member));
@@ -880,8 +884,10 @@ public class PretFrontofficeService {
                 .filter(d -> allVersionIds.contains(d.getVersionId()))
                 .toList();
 
+        List<PretDemande> versionRequests = demandeRepo.findByVersionId(version.getId());
         EligibilityResultDto eligibility = eligibilityService.evaluateEligibility(
-                version, ranges, formula, member, rules, samePrestationReqs, allMemberRequests, finalStates, null
+                version, ranges, formula, member, rules, samePrestationReqs, allMemberRequests, finalStates,
+                null, versionRequests, null
         );
 
         String benefitKind = formula != null ? formula.benefitKind() : defaultUpper(version.getNature(), "PRET");

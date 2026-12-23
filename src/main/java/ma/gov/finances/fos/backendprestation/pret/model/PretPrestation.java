@@ -71,6 +71,9 @@ public class PretPrestation {
     @Column(name = "actif", nullable = false)
     private boolean active = true;
 
+    @Column(name = "structure_code", length = 60)
+    private String structureCode;
+
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime createdAtUtc = LocalDateTime.now(ZoneOffset.UTC);
 }

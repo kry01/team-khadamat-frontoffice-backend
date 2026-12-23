@@ -11,6 +11,8 @@ import ma.gov.finances.fos.backendprestation.repository.SituationAdherentReposit
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
@@ -216,7 +218,9 @@ public class PretEligibilityService {
             List<PretDemande> memberRequestsForPrestation,
             List<PretDemande> allMemberRequests,
             Set<String> finalWorkflowStates,
-            Integer requestedDurationYears
+            Integer requestedDurationYears,
+            List<PretDemande> versionRequests,
+            BigDecimal requestedAmount
     ) {
         LocalDateTime now = LocalDateTime.now(CASABLANCA);
         LocalDate today = now.toLocalDate();
@@ -274,6 +278,14 @@ public class PretEligibilityService {
         String benefitKind = resolvedFormula != null
                 ? resolvedFormula.benefitKind()
                 : defaultUpper(version.getNature(), "PRET");
+
+        // 2b. Availability check: Budget & Max Places (version-level or per-formula)
+        evaluateQuotaAvailability(
+                version, allRanges, resolvedFormula, benefitKind,
+                versionRequests != null ? versionRequests : List.of(),
+                requestedAmount,
+                evaluations, blockingFr, blockingAr
+        );
 
         // 3. Evaluate all configured active eligibility rules matching population & benefitKind
         for (PretRegleEligibilite rule : activeRules) {
@@ -811,6 +823,175 @@ public class PretEligibilityService {
 
     private static String defaultUpper(String v, String fallback) {
         return v == null || v.isBlank() ? fallback : v.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void evaluateQuotaAvailability(
+            PretPrestationVersion version,
+            List<PretPlageMontant> allRanges,
+            ResolvedFormulaDto resolvedFormula,
+            String benefitKind,
+            List<PretDemande> versionRequests,
+            BigDecimal requestedAmount,
+            List<EligibilityRuleEvalDto> evaluations,
+            List<String> blockingFr,
+            List<String> blockingAr
+    ) {
+        List<PretDemande> consuming = versionRequests.stream()
+                .filter(PretEligibilityService::isQuotaConsuming)
+                .toList();
+
+        boolean sharedQuota = !Boolean.FALSE.equals(version.getSharedQuota());
+        List<PretDemande> scopedRequests;
+        Integer placesCap;
+        BigDecimal budgetCap;
+        String scopeLabel;
+
+        if (!sharedQuota && resolvedFormula != null) {
+            PretPlageMontant matchedRange = allRanges == null ? null : allRanges.stream()
+                    .filter(r -> resolvedFormula.rangeId() != null && resolvedFormula.rangeId().equals(r.getId()))
+                    .findFirst()
+                    .orElse(null);
+
+            scopedRequests = consuming.stream()
+                    .filter(d -> matchesFormulaQuota(d, resolvedFormula, matchedRange))
+                    .toList();
+            placesCap = resolvedFormula.allocatedPlaces();
+            budgetCap = resolvedFormula.allocatedBudget();
+            scopeLabel = "cette formule";
+        } else {
+            String nature = defaultUpper(version.getNature(), "PRET");
+            if ("PRET_DON".equals(nature)) {
+                boolean isDon = "DON".equalsIgnoreCase(benefitKind);
+                scopedRequests = consuming.stream()
+                        .filter(d -> isDon == isDonDemande(d))
+                        .toList();
+                placesCap = isDon
+                        ? (version.getPlacesDon() != null ? version.getPlacesDon() : version.getMaxPlaces())
+                        : (version.getPlacesPret() != null ? version.getPlacesPret() : version.getMaxPlaces());
+                budgetCap = isDon
+                        ? (version.getBudgetDon() != null ? version.getBudgetDon() : version.getBudget())
+                        : (version.getBudgetPret() != null ? version.getBudgetPret() : version.getBudget());
+                scopeLabel = isDon ? "la partie Don de cette prestation" : "la partie Prêt de cette prestation";
+            } else {
+                scopedRequests = consuming;
+                placesCap = version.getMaxPlaces();
+                budgetCap = version.getBudget();
+                scopeLabel = "cette prestation";
+            }
+        }
+
+        // Check Max Places
+        if (placesCap != null && placesCap > 0) {
+            int usedPlaces = scopedRequests.size();
+            int remainingPlaces = Math.max(0, placesCap - usedPlaces);
+            boolean placesOk = (usedPlaces + 1) <= placesCap;
+            String examined = remainingPlaces + " place(s) restante(s) sur " + placesCap + " (" + usedPlaces + " utilisée(s))";
+            String failFr = "Le nombre maximal de places disponibles est atteint.";
+            String failAr = "تم استنفاد العدد الأقصى للمقاعد المخصصة لهذه الخدمة (" + placesCap + ").";
+
+            evaluations.add(new EligibilityRuleEvalDto(
+                    null, "QUOTA_PLACES", "QUOTA_PLACES",
+                    "Disponibilité des places", "توفر المقاعد",
+                    placesOk, "BLOQUANT", examined,
+                    placesOk ? null : failFr,
+                    placesOk ? null : failAr
+            ));
+            if (!placesOk) {
+                blockingFr.add(failFr);
+                blockingAr.add(failAr);
+            }
+        }
+
+        // Check Budget
+        if (budgetCap != null && budgetCap.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal usedBudget = scopedRequests.stream()
+                    .map(PretDemande::getRequestedAmount)
+                    .filter(Objects::nonNull)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add)
+                    .setScale(2, RoundingMode.HALF_UP);
+            BigDecimal remainingBudget = budgetCap.subtract(usedBudget).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+
+            BigDecimal neededAmount;
+            if (requestedAmount != null && requestedAmount.compareTo(BigDecimal.ZERO) > 0) {
+                neededAmount = requestedAmount.setScale(2, RoundingMode.HALF_UP);
+            } else if (resolvedFormula != null && resolvedFormula.minAmount() != null
+                    && resolvedFormula.minAmount().compareTo(BigDecimal.ZERO) > 0) {
+                neededAmount = resolvedFormula.minAmount().setScale(2, RoundingMode.HALF_UP);
+            } else {
+                neededAmount = new BigDecimal("0.01");
+            }
+
+            boolean budgetOk = usedBudget.add(neededAmount).compareTo(budgetCap) <= 0;
+            String examined = "Budget restant : " + formatDhQuota(remainingBudget) + " / " + formatDhQuota(budgetCap);
+            String failFr = (requestedAmount != null && requestedAmount.compareTo(BigDecimal.ZERO) > 0)
+                    ? "Le budget restant pour " + scopeLabel + " (" + formatDhQuota(remainingBudget)
+                        + ") est insuffisant pour le montant demandé (" + formatDhQuota(neededAmount) + ")."
+                    : "Le budget alloué pour " + scopeLabel + " (" + formatDhQuota(budgetCap)
+                        + ") est épuisé (reste : " + formatDhQuota(remainingBudget) + ").";
+            String failAr = "الميزانية المخصصة لهذه الخدمة غير كافية أو تم استنفادها.";
+
+            evaluations.add(new EligibilityRuleEvalDto(
+                    null, "QUOTA_BUDGET", "QUOTA_BUDGET",
+                    "Disponibilité du budget", "توفر الميزانية",
+                    budgetOk, "BLOQUANT", examined,
+                    budgetOk ? null : failFr,
+                    budgetOk ? null : failAr
+            ));
+            if (!budgetOk) {
+                blockingFr.add(failFr);
+                blockingAr.add(failAr);
+            }
+        }
+    }
+
+    public static boolean isQuotaConsuming(PretDemande d) {
+        if (d == null || d.getStatus() == null) return false;
+        String s = d.getStatus().trim().toUpperCase(Locale.ROOT);
+        if (s.isEmpty() || "BROUILLON".equals(s) || "DESISTE".equals(s) || "ANNULE".equals(s)) {
+            return false;
+        }
+        return !("REJETE".equals(s)
+                || "REJETE_METIER".equals(s)
+                || "REJETE_CMR".equals(s)
+                || "CONFIRMATION_REJETEE".equals(s)
+                || "CONFIRMATION_REFUSEE".equals(s));
+    }
+
+    private static boolean isDonDemande(PretDemande d) {
+        if (d == null) return false;
+        if ("NONE".equalsIgnoreCase(d.getRepaymentMode())) return true;
+        return d.getInstalments() == null || d.getInstalments() <= 0;
+    }
+
+    private static boolean matchesFormulaQuota(
+            PretDemande d,
+            ResolvedFormulaDto formula,
+            PretPlageMontant range
+    ) {
+        if (d.getRangeId() != null && formula.rangeId() != null) {
+            return d.getRangeId().equals(formula.rangeId());
+        }
+        // Fallback for legacy demandes created before plage_id was stored
+        boolean isDonFormula = "DON".equalsIgnoreCase(formula.benefitKind());
+        if (isDonFormula != isDonDemande(d)) {
+            return false;
+        }
+        if (range != null && (range.getMinGrade() != null || range.getMaxGrade() != null)) {
+            Integer g = d.getGradeSnapshot();
+            if (g == null) return false;
+            if (range.getMinGrade() != null && g < range.getMinGrade()) return false;
+            if (range.getMaxGrade() != null && g > range.getMaxGrade()) return false;
+        }
+        return true;
+    }
+
+    private static String formatDhQuota(BigDecimal amount) {
+        if (amount == null) return "0 DH";
+        BigDecimal stripped = amount.stripTrailingZeros();
+        if (stripped.scale() <= 0) {
+            return String.format(Locale.FRANCE, "%,d DH", stripped.longValue());
+        }
+        return String.format(Locale.FRANCE, "%,.2f DH", amount);
     }
 
     public boolean isVersionClosedBySchedule(PretPrestationVersion version) {

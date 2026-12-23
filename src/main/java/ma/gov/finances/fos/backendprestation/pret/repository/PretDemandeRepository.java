@@ -11,7 +11,9 @@ import java.util.Optional;
 @Repository
 public interface PretDemandeRepository extends JpaRepository<PretDemande, Long> {
     List<PretDemande> findByMemberIdOrderByIdDesc(Long memberId);
+    List<PretDemande> findByMatriculeOrderByIdDesc(Integer matricule);
     List<PretDemande> findByMemberIdAndVersionIdInOrderByIdDesc(Long memberId, Collection<Long> versionIds);
+    List<PretDemande> findByVersionId(Long versionId);
     Optional<PretDemande> findByIdAndMemberId(Long id, Long memberId);
     long countByVersionIdInAndStatusNotIn(Collection<Long> versionIds, Collection<String> excludedStatuses);
 }
