@@ -53,6 +53,7 @@ public class PretFrontofficeService {
     private final PretEtapeParcoursFrontRepository frontStepRepo;
     private final PretWorkflowEtapeRepository workflowRepo;
     private final PretDemandeRepository demandeRepo;
+    private final PretDemandeAdherentSnapshotRepository adherentSnapshotRepo;
     private final PretDemandeDocumentRepository demandeDocRepo;
     private final PretDocumentVersionRepository docVersionRepo;
     private final PretFichierStockeRepository fileRepo;
@@ -80,6 +81,7 @@ public class PretFrontofficeService {
             PretEtapeParcoursFrontRepository frontStepRepo,
             PretWorkflowEtapeRepository workflowRepo,
             PretDemandeRepository demandeRepo,
+            PretDemandeAdherentSnapshotRepository adherentSnapshotRepo,
             PretDemandeDocumentRepository demandeDocRepo,
             PretDocumentVersionRepository docVersionRepo,
             PretFichierStockeRepository fileRepo,
@@ -106,6 +108,7 @@ public class PretFrontofficeService {
         this.frontStepRepo = frontStepRepo;
         this.workflowRepo = workflowRepo;
         this.demandeRepo = demandeRepo;
+        this.adherentSnapshotRepo = adherentSnapshotRepo;
         this.demandeDocRepo = demandeDocRepo;
         this.docVersionRepo = docVersionRepo;
         this.fileRepo = fileRepo;
@@ -561,6 +564,9 @@ public class PretFrontofficeService {
         String prefix = "DON".equals(benefitKind) ? "DON" : "PRET";
         saved.setDossierNumber(String.format("%s-%d-%06d", prefix, today.getYear(), saved.getId()));
         saved = demandeRepo.saveAndFlush(saved);
+
+        // Save dedicated adherent snapshot row in dbo.pret_demande_adherent_snapshot
+        adherentSnapshotRepo.save(buildAdherentSnapshotEntity(saved.getId(), member, nowUtc));
 
         // Section 4 QC : Création de la demande de prêt sur prime -> QC = QC - Montant de l'échéance
         if (!"DON".equals(benefitKind)) {
@@ -1527,6 +1533,52 @@ public class PretFrontofficeService {
         } catch (Exception e) {
             return Map.of();
         }
+    }
+
+    private PretDemandeAdherentSnapshot buildAdherentSnapshotEntity(
+            Long requestId,
+            MemberContext member,
+            LocalDateTime nowUtc
+    ) {
+        Adherent a = member.adherent();
+        PretDemandeAdherentSnapshot s = new PretDemandeAdherentSnapshot();
+        s.setRequestId(requestId);
+        s.setMemberId(a.getId());
+        s.setMatricule(a.getMatricule());
+        s.setNom(truncate(a.getNom_adherent(), 160));
+        s.setPrenom(truncate(a.getPrenom_adherent(), 160));
+        s.setNomComplet(truncate(
+                member.profileDto() != null ? member.profileDto().fullName() : a.getNom_prenom_adherent(), 320
+        ));
+        s.setNomAr(truncate(a.getNom_ar(), 255));
+        s.setPrenomAr(truncate(a.getPrenom_ar(), 255));
+        s.setCin(truncate(a.getCin(), 40));
+        s.setPopulation(truncate(member.population(), 30));
+        s.setStatutAdministratif("RETIRED".equalsIgnoreCase(member.population()) ? "Retraité" : "Actif");
+        s.setEchelle(truncate(a.getEchelle(), 20));
+        s.setGradeNum(member.grade());
+        s.setEchelon(truncate(a.getEchelon(), 20));
+        s.setRib(cleanRib(a.getRib()));
+        s.setStatutRib(truncate(a.getStatut_rib(), 40));
+        s.setEmail(truncate(a.getEmail(), 255));
+        s.setGsm(truncate(a.getGsm(), 40));
+        s.setAdresse(a.getAdresse());
+        s.setDirection(truncate(a.getDirection(), 60));
+        s.setService(truncate(a.getService(), 60));
+        s.setFonction(truncate(a.getFonction(), 160));
+        s.setSituationFamille(truncate(a.getSituation_famille(), 60));
+        s.setGenre(truncate(a.getGenre(), 30));
+        s.setDateNaissance(a.getDate_naissance());
+        s.setDateRecrutement(a.getDate_recrutement());
+        s.setDateRetraite(a.getDate_retraite());
+        s.setDateAdhesion(a.getDate_adhesion());
+        s.setQuotiteCessible(
+                member.situation() != null && member.situation().getQuotiteCessible() != null
+                        ? BigDecimal.valueOf(member.situation().getQuotiteCessible()).setScale(2, RoundingMode.HALF_UP)
+                        : null
+        );
+        s.setCapturedAtUtc(nowUtc);
+        return s;
     }
 
     private String buildMemberSnapshotJson(MemberContext member) {
