@@ -2,6 +2,7 @@ package ma.gov.finances.fos.backendprestation.pret.service;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import ma.gov.finances.fos.backendprestation.model.Adherent;
 import ma.gov.finances.fos.backendprestation.pret.dto.PretFrontofficeDtos.*;
 import ma.gov.finances.fos.backendprestation.pret.exception.PretFrontofficeException;
 import ma.gov.finances.fos.backendprestation.pret.model.*;
@@ -525,6 +526,7 @@ public class PretFrontofficeService {
         demande.setVersionId(version.getId());
         demande.setRibSnapshot(cleanRib(member.adherent().getRib()));
         demande.setGradeSnapshot(member.grade());
+        demande.setMemberSnapshotJson(buildMemberSnapshotJson(member));
         demande.setRequestedAmount(calc.grantedAmount());
         demande.setInstalments(calc.instalments());
         demande.setDurationYears(durationYears);
@@ -1515,6 +1517,36 @@ public class PretFrontofficeService {
         } catch (Exception e) {
             return Map.of();
         }
+    }
+
+    private String buildMemberSnapshotJson(MemberContext member) {
+        Adherent a = member.adherent();
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("matricule", a.getMatricule());
+        snap.put("nom", a.getNom_adherent());
+        snap.put("prenom", a.getPrenom_adherent());
+        snap.put("nomComplet", member.profileDto() != null ? member.profileDto().fullName() : a.getNom_prenom_adherent());
+        snap.put("cin", a.getCin());
+        snap.put("population", member.population());
+        snap.put("statutAdministratif", "RETIRED".equalsIgnoreCase(member.population()) ? "Retraité" : "Actif");
+        snap.put("echelle", member.grade() != null ? member.grade() : a.getEchelle());
+        snap.put("gradeLabel", member.profileDto() != null ? member.profileDto().gradeLabel() : null);
+        snap.put("echelon", a.getEchelon());
+        snap.put("rib", cleanRib(a.getRib()));
+        snap.put("email", a.getEmail());
+        snap.put("gsm", a.getGsm());
+        snap.put("adresse", a.getAdresse());
+        snap.put("direction", a.getDirection());
+        snap.put("service", a.getService());
+        snap.put("fonction", a.getFonction());
+        snap.put("situationFamille", a.getSituation_famille());
+        snap.put("genre", a.getGenre());
+        snap.put("dateNaissance", a.getDate_naissance() != null ? a.getDate_naissance().toString() : null);
+        snap.put("dateRecrutement", a.getDate_recrutement() != null ? a.getDate_recrutement().toString() : null);
+        snap.put("dateRetraite", a.getDate_retraite() != null ? a.getDate_retraite().toString() : null);
+        snap.put("dateAdhesion", a.getDate_adhesion() != null ? a.getDate_adhesion().toString() : null);
+        snap.put("quotiteCessible", member.situation() != null ? member.situation().getQuotiteCessible() : null);
+        return writeJsonSafe(snap);
     }
 
     private String writeJsonSafe(Object obj) {
