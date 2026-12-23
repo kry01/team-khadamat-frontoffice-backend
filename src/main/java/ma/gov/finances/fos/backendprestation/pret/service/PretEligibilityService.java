@@ -243,7 +243,7 @@ public class PretEligibilityService {
                     "Période d’ouverture de la campagne", "فترة فتح الحملة",
                     false, "BLOQUANT", now.format(DATETIME_FR), fr, ar
             ));
-        } else if (closeAt != null && now.isAfter(closeAt)) {
+        } else if (closeAt != null && !now.isBefore(closeAt)) {
             String endFmt = formatCampaignMoment(version.getEndDate(), version.getEndTime());
             String fr = "La campagne est clôturée depuis le " + endFmt + ".";
             String ar = "انتهت الحملة بتاريخ " + endFmt + ".";
@@ -811,6 +811,20 @@ public class PretEligibilityService {
 
     private static String defaultUpper(String v, String fallback) {
         return v == null || v.isBlank() ? fallback : v.trim().toUpperCase(Locale.ROOT);
+    }
+
+    public boolean isVersionClosedBySchedule(PretPrestationVersion version) {
+        if (version == null || version.getEndDate() == null) return false;
+        LocalDateTime now = LocalDateTime.now(CASABLANCA);
+        LocalDateTime closeAt = LocalDateTime.of(
+                version.getEndDate(),
+                parseTimeOr(version.getEndTime(), LocalTime.of(23, 59, 59))
+        );
+        return !now.isBefore(closeAt);
+    }
+
+    public String formatCampaignMomentPublic(LocalDate date, String time) {
+        return formatCampaignMoment(date, time);
     }
 
     private static LocalTime parseTimeOr(String raw, LocalTime fallback) {

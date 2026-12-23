@@ -378,6 +378,11 @@ public class PretFrontofficeService {
                 .filter(PretPrestation::isActive)
                 .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_INACTIVE",
                         "Prestation inactive."));
+        if (eligibilityService.isVersionClosedBySchedule(version)) {
+            throw new PretFrontofficeException(HttpStatus.BAD_REQUEST, "VERSION_CLOSED",
+                    "La campagne est clôturée depuis le "
+                            + eligibilityService.formatCampaignMomentPublic(version.getEndDate(), version.getEndTime()) + ".");
+        }
 
         List<PretPlageMontant> ranges = rangeRepo.findByVersionIdOrderByDisplayOrderAscIdAsc(version.getId());
         ResolvedFormulaDto formula = eligibilityService.resolveFormulaById(version, ranges, member, req.rangeId());
@@ -924,7 +929,10 @@ public class PretFrontofficeService {
                 openReq != null ? openReq.getId() : null,
                 openReq != null ? openReq.getStatus() : null,
                 p.isActive(),
-                defaultUpper(version.getStatus(), "PUBLIEE")
+                ("PUBLIEE".equalsIgnoreCase(defaultUpper(version.getStatus(), "PUBLIEE"))
+                        && eligibilityService.isVersionClosedBySchedule(version))
+                        ? "CLOTUREE"
+                        : defaultUpper(version.getStatus(), "PUBLIEE")
         );
     }
 
