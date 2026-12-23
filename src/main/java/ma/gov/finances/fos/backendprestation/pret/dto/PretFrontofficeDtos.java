@@ -101,7 +101,9 @@ public final class PretFrontofficeDtos {
             String campaignTitleAr,
             String versionNumber,
             LocalDate startDate,
+            String startTime,
             LocalDate endDate,
+            String endTime,
             String nature,            // PRET | DON | PRET_DON
             String processingMode,    // MANUAL | AUTOMATIC
             BigDecimal annualRate,

@@ -12,6 +12,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.Period;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -26,6 +28,7 @@ public class PretEligibilityService {
 
     private static final ZoneId CASABLANCA = ZoneId.of("Africa/Casablanca");
     private static final DateTimeFormatter DATE_FR = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+    private static final DateTimeFormatter DATETIME_FR = DateTimeFormatter.ofPattern("dd/MM/yyyy 'à' HH:mm");
     private static final Set<String> NON_COUNTING_STATUSES = Set.of(
             "BROUILLON", "REJETE", "REJETE_METIER", "CONFIRMATION_REJETEE", "DESISTE", "ANNULE"
     );
@@ -215,14 +218,22 @@ public class PretEligibilityService {
             Set<String> finalWorkflowStates,
             Integer requestedDurationYears
     ) {
-        LocalDate today = LocalDate.now(CASABLANCA);
+        LocalDateTime now = LocalDateTime.now(CASABLANCA);
+        LocalDate today = now.toLocalDate();
         List<EligibilityRuleEvalDto> evaluations = new ArrayList<>();
         List<String> blockingFr = new ArrayList<>();
         List<String> blockingAr = new ArrayList<>();
 
-        // 1. Campaign date window check
-        if (version.getStartDate() != null && today.isBefore(version.getStartDate())) {
-            String startFmt = version.getStartDate().format(DATE_FR);
+        // 1. Campaign date & time window check
+        LocalDateTime openAt = version.getStartDate() != null
+                ? LocalDateTime.of(version.getStartDate(), parseTimeOr(version.getStartTime(), LocalTime.MIN))
+                : null;
+        LocalDateTime closeAt = version.getEndDate() != null
+                ? LocalDateTime.of(version.getEndDate(), parseTimeOr(version.getEndTime(), LocalTime.of(23, 59, 59)))
+                : null;
+
+        if (openAt != null && now.isBefore(openAt)) {
+            String startFmt = formatCampaignMoment(version.getStartDate(), version.getStartTime());
             String fr = "La campagne ouvrira le " + startFmt + ".";
             String ar = "ستفتح الحملة بتاريخ " + startFmt + ".";
             blockingFr.add(fr);
@@ -230,10 +241,10 @@ public class PretEligibilityService {
             evaluations.add(new EligibilityRuleEvalDto(
                     null, "CAMPAIGN_WINDOW", "CAMPAIGN_WINDOW",
                     "Période d’ouverture de la campagne", "فترة فتح الحملة",
-                    false, "BLOQUANT", today.format(DATE_FR), fr, ar
+                    false, "BLOQUANT", now.format(DATETIME_FR), fr, ar
             ));
-        } else if (version.getEndDate() != null && today.isAfter(version.getEndDate())) {
-            String endFmt = version.getEndDate().format(DATE_FR);
+        } else if (closeAt != null && now.isAfter(closeAt)) {
+            String endFmt = formatCampaignMoment(version.getEndDate(), version.getEndTime());
             String fr = "La campagne est clôturée depuis le " + endFmt + ".";
             String ar = "انتهت الحملة بتاريخ " + endFmt + ".";
             blockingFr.add(fr);
@@ -241,7 +252,7 @@ public class PretEligibilityService {
             evaluations.add(new EligibilityRuleEvalDto(
                     null, "CAMPAIGN_WINDOW", "CAMPAIGN_WINDOW",
                     "Période d’ouverture de la campagne", "فترة فتح الحملة",
-                    false, "BLOQUANT", today.format(DATE_FR), fr, ar
+                    false, "BLOQUANT", now.format(DATETIME_FR), fr, ar
             ));
         }
 
@@ -800,5 +811,25 @@ public class PretEligibilityService {
 
     private static String defaultUpper(String v, String fallback) {
         return v == null || v.isBlank() ? fallback : v.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static LocalTime parseTimeOr(String raw, LocalTime fallback) {
+        if (raw == null || raw.isBlank()) return fallback;
+        try {
+            String trimmed = raw.trim();
+            return LocalTime.parse(trimmed.length() >= 5 ? trimmed.substring(0, 5) : trimmed);
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static String formatCampaignMoment(LocalDate date, String time) {
+        if (date == null) return "—";
+        String dateFmt = date.format(DATE_FR);
+        if (time != null && !time.isBlank()) {
+            String t = time.trim();
+            return dateFmt + " à " + (t.length() >= 5 ? t.substring(0, 5) : t);
+        }
+        return dateFmt;
     }
 }
