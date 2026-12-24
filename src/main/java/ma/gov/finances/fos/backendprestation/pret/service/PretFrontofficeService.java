@@ -564,10 +564,9 @@ public class PretFrontofficeService {
         demande.setSubmittedDate(today);
         demande.setUpdatedAtUtc(nowUtc);
 
+        String generatedDossierNumber = allocateNextDossierNumber(prestation.getId(), benefitKind);
+        demande.setDossierNumber(generatedDossierNumber);
         PretDemande saved = demandeRepo.saveAndFlush(demande);
-        String prefix = "DON".equals(benefitKind) ? "DON" : "PRET";
-        saved.setDossierNumber(String.format("%s-%d-%06d", prefix, today.getYear(), saved.getId()));
-        saved = demandeRepo.saveAndFlush(saved);
 
         // Save dedicated adherent snapshot row in dbo.pret_demande_adherent_snapshot
         adherentSnapshotRepo.save(buildAdherentSnapshotEntity(saved.getId(), member, nowUtc));
@@ -1650,6 +1649,58 @@ public class PretFrontofficeService {
 
     private static boolean isBlank(String s) {
         return s == null || s.isBlank();
+    }
+
+    /**
+     * Génère de manière atomique et concurrent-safe (verrou pessimiste en base sur la prestation)
+     * le prochain numéro de dossier unique au format {PREFIXE}{00001}, jamais réutilisé.
+     */
+    private String allocateNextDossierNumber(Long prestationId, String benefitKind) {
+        PretPrestation lockedPres = prestationRepo.findByIdForUpdate(prestationId)
+                .orElseThrow(() -> new PretFrontofficeException(HttpStatus.NOT_FOUND, "PRESTATION_NOT_FOUND",
+                        "Prestation introuvable lors de l’attribution du numéro de dossier."));
+
+        String effectivePrefix = resolveEffectivePrefix(lockedPres, benefitKind);
+        int startNum = lockedPres.getDossierStartNumber() != null && lockedPres.getDossierStartNumber() >= 1
+                ? lockedPres.getDossierStartNumber()
+                : 1;
+        int nextSeq = (lockedPres.getDossierLastSequence() != null && lockedPres.getDossierLastSequence() >= startNum)
+                ? lockedPres.getDossierLastSequence() + 1
+                : startNum;
+
+        String candidate = String.format("%s%05d", effectivePrefix, nextSeq);
+        while (demandeRepo.existsByDossierNumberIgnoreCase(candidate)) {
+            nextSeq++;
+            candidate = String.format("%s%05d", effectivePrefix, nextSeq);
+        }
+
+        lockedPres.setDossierLastSequence(nextSeq);
+        prestationRepo.saveAndFlush(lockedPres);
+        return candidate;
+    }
+
+    private static String resolveEffectivePrefix(PretPrestation pres, String benefitKind) {
+        if (pres.getDossierPrefix() != null && !pres.getDossierPrefix().isBlank()) {
+            String cleaned = pres.getDossierPrefix().trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_-]", "");
+            if (!cleaned.isEmpty()) {
+                return cleaned.length() > 20 ? cleaned.substring(0, 20) : cleaned;
+            }
+        }
+        if (pres.getCode() != null && !pres.getCode().isBlank()) {
+            String[] parts = pres.getCode().trim().toUpperCase(Locale.ROOT).split("[^A-Z0-9]+");
+            StringBuilder initials = new StringBuilder();
+            for (String part : parts) {
+                if (!part.isEmpty()) initials.append(part.charAt(0));
+            }
+            if (initials.length() >= 2) {
+                return initials.substring(0, Math.min(4, initials.length()));
+            }
+            String compact = pres.getCode().trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+            if (compact.length() >= 2) {
+                return compact.substring(0, Math.min(4, compact.length()));
+            }
+        }
+        return "DON".equalsIgnoreCase(benefitKind) ? "DN" : "PR";
     }
 
     private static String clean(String s) {

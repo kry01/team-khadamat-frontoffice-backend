@@ -16,4 +16,5 @@ public interface PretDemandeRepository extends JpaRepository<PretDemande, Long> 
     List<PretDemande> findByVersionId(Long versionId);
     Optional<PretDemande> findByIdAndMemberId(Long id, Long memberId);
     long countByVersionIdInAndStatusNotIn(Collection<Long> versionIds, Collection<String> excludedStatuses);
+    boolean existsByDossierNumberIgnoreCase(String dossierNumber);
 }

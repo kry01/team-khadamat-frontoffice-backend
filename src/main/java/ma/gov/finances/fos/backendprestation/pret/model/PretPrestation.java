@@ -74,6 +74,15 @@ public class PretPrestation {
     @Column(name = "structure_code", length = 60)
     private String structureCode;
 
+    @Column(name = "prefixe_dossier", length = 20)
+    private String dossierPrefix;
+
+    @Column(name = "numero_depart_dossier")
+    private Integer dossierStartNumber = 1;
+
+    @Column(name = "dernier_numero_dossier")
+    private Integer dossierLastSequence;
+
     @Column(name = "date_creation", nullable = false)
     private LocalDateTime createdAtUtc = LocalDateTime.now(ZoneOffset.UTC);
 }
